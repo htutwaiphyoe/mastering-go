@@ -116,3 +116,8 @@ otherText := "Hello" // shortcut of variable initialization (ONLY within functio
 - variable from different files can access in other files under same package -> no need to import
 - don't use print, not guaranteed for working in all platforms and os -> use fmt package -> fmt.Println(), fmt.Printf(), fmt.Sprintf()
 - export variable or function -> first letter is capitalized
+
+## Visibility
+
+- public -> first letter is capitalized
+- private -> first letter is lower case
