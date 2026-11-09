@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -85,6 +86,9 @@ func handler(w *response.Writer, req *request.Request) {
 		// if it is proxy
 	case strings.HasPrefix(req.RequestLine.RequestTarget, "/httpbin/"):
 		proxyHandler(w, req)
+
+	case req.RequestLine.RequestTarget == "/video":
+		respondVideo(w)
 
 	default:
 		respondHTML(w, response.StatusCodeSuccess, successHTML)
@@ -225,5 +229,32 @@ func proxyHandler(w *response.Writer, req *request.Request) {
 
 	if writeTrailerErr := w.WriteTrailers(trailerHeaders); writeTrailerErr != nil {
 		log.Printf("write trailers failed: %v", writeTrailerErr)
+	}
+}
+
+func respondVideo(w *response.Writer) {
+	file, fileReadErr := os.ReadFile(filepath.Join("assets", "vim.mp4"))
+
+	if fileReadErr != nil {
+		log.Printf("file read failed: %v", fileReadErr)
+		respondHTML(w, response.StatusCodeInternalServerError, internalErrorHTML)
+		return
+	}
+
+	if err := w.WriteStatusLine(response.StatusCodeSuccess); err != nil {
+		log.Printf("write status line failed: %v", err)
+		return
+	}
+
+	h := response.GetDefaultHeaders(len(file))
+	h.Replace("Content-Type", "video/mp4")
+
+	if err := w.WriteHeaders(h); err != nil {
+		log.Printf("write headers failed: %v", err)
+		return
+	}
+
+	if _, err := w.WriteBody([]byte(file)); err != nil {
+		log.Printf("write body failed: %v", err)
 	}
 }

@@ -144,16 +144,20 @@ func (w *Writer) WriteChunkedBodyDone() (int, error) {
 		return n, err
 	}
 
+	// change state to trailer
 	w.state = writerStateTrailer
 
 	return n, nil
 }
 
+// write trailers
 func (w *Writer) WriteTrailers(h headers.Headers) error {
+	// if trailer state
 	if w.state != writerStateTrailer {
 		return fmt.Errorf("cannot write trailers in state %d", w.state)
 	}
 
+	// write trailers (same as headers format)
 	for key, value := range h {
 		_, err := fmt.Fprintf(w.connection, "%s: %s\r\n", key, value)
 
@@ -162,6 +166,7 @@ func (w *Writer) WriteTrailers(h headers.Headers) error {
 		}
 	}
 
+	// write end of response line
 	_, err := fmt.Fprintf(w.connection, "\r\n")
 
 	if err != nil {

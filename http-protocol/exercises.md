@@ -1629,3 +1629,27 @@ Run your server, and debug your code with curl --raw.
 HTTP header names are case-insensitive by specification. Some servers and clients may canonicalize header names in certain ways (e.g., X-Content-Sha256), so don't be surprised if you notice discrepancies. It's best not to rely on any particular casing when working with headers.
 
 Run and submit the CLI tests with your server running.
+
+## Binary Data
+
+As we've covered, HTTP is a text-based protocol, but that doesn't mean it can't send binary data. In fact, HTTP is quite good at sending binary data, and it does so by using the Content-Type header to indicate the type of data being sent. For example, if you're sending an image, you might use Content-Type: image/png, and if you're sending a video, you might use Content-Type: video/mp4.
+
+That way, the client knows how to interpret the body. Rather than reading it as raw text, it can expect a specific format of video data, for example.
+
+Assignment
+The beauty of our current abstraction is that we already have all the tools we need to respond with binary data! Let's add a handler that responds with a video.
+
+Use curl to download this video file:
+
+mkdir assets
+curl -o assets/vim.mp4 https://storage.googleapis.com/qvault-webapp-dynamic-assets/lesson_videos/vim-vs-neovim-prime.mp4
+
+Add the assets folder to .gitignore, so you don't accidentally commit it.
+
+Add a new handler that responds to the GET /video endpoint with the video file. Use the Content-Type: video/mp4 header. I used os.ReadFile to just read the whole file into memory (probably not the most efficient, but works for our demo).
+
+Navigate to http://localhost:42069/video in your browser... does it work?
+
+Pretty cool right! This stuff's not so scary.
+
+Run and submit the CLI tests.

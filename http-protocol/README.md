@@ -1324,3 +1324,53 @@ go run ./cmd/httpserver
 curl --raw -i localhost:42069/httpbin/range/4096          # chunks + trailers (plain curl hides trailers)
 curl -s https://httpbingo.org/range/4096 | shasum -a 256  # must match x-content-sha256
 ```
+
+### Step 28 - Binary data (`cmd/httpserver`)
+
+HTTP is text-based, but the body can be any bytes; `Content-Type` tells the client how to read them
+
+```text
+HTTP/1.1 200 OK
+Content-Type: video/mp4      ← browser plays it instead of showing text
+Content-Length: 20183615
+
+<raw mp4 bytes>
+```
+
+- nothing new in `response`: the writer already sends `[]byte`, binary or not
+
+Get the video (kept out of git: `assets/` is in the root `.gitignore`, 20 MB):
+
+```bash
+mkdir assets
+curl -o assets/vim.mp4 https://storage.googleapis.com/qvault-webapp-dynamic-assets/lesson_videos/vim-vs-neovim-prime.mp4
+```
+
+Handler for `GET /video`:
+
+```text
+os.ReadFile("assets/vim.mp4") → error? log + 500
+200 status line → default headers with len(file) + Replace Content-Type video/mp4 → body
+```
+
+- relative paths resolve from the **working directory** (where you start the program), not from `main.go` -> run from `http-protocol/`
+- same as Node: `fs.readFile('./x')` uses `process.cwd()`, not `__dirname`
+- check the read error **before** the status line, so a 500 can still be sent
+
+`os.ReadFile` loads the whole file into RAM per request (fine for the demo). For big files, stream it:
+
+```text
+f := os.Open(path) → defer f.Close() → f.Stat().Size() for Content-Length (no read)
+loop: n := f.Read(buf[:32KB]) → WriteBody(buf[:n]) → EOF stops
+```
+
+- file size is known -> `Content-Length` + many `WriteBody` calls; chunked is for unknown sizes (like the proxy)
+- ignoring `os.Open`'s error -> nil file -> panic in the handler goroutine -> whole server dies
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+curl -s -D - -o /dev/null localhost:42069/video   # headers only (curl refuses to print binary)
+open http://localhost:42069/video                 # plays in the browser
+```
