@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"http-protocol/internal/headers"
 	"http-protocol/internal/request"
 	"http-protocol/internal/response"
 	"http-protocol/internal/server"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -142,6 +146,11 @@ func proxyHandler(w *response.Writer, req *request.Request) {
 	// set transfer-encoding header
 	h.Replace("Transfer-Encoding", "chunked")
 
+	trailerHeaderValues := [2]string{"X-Content-SHA256", "X-Content-Length"}
+
+	h.Set("Trailer", trailerHeaderValues[0])
+	h.Set("Trailer", trailerHeaderValues[1])
+
 	// write headers
 	if err := w.WriteHeaders(h); err != nil {
 		log.Printf("write headers failed: %v", err)
@@ -150,6 +159,9 @@ func proxyHandler(w *response.Writer, req *request.Request) {
 
 	// define chunk of byte
 	buffer := make([]byte, 1024)
+
+	// define body
+	var body []byte
 
 	// loop the response read
 	for {
@@ -168,6 +180,8 @@ func proxyHandler(w *response.Writer, req *request.Request) {
 				log.Printf("write chunk failed: %v", writeErr)
 				return
 			}
+
+			body = append(body, buffer[:noOfByteRead]...)
 		}
 
 		// if err is end of body
@@ -187,5 +201,29 @@ func proxyHandler(w *response.Writer, req *request.Request) {
 	// write the chunk ended response
 	if _, chunkedDoneErr := w.WriteChunkedBodyDone(); chunkedDoneErr != nil {
 		log.Printf("write chunk end failed: %v", chunkedDoneErr)
+		return
+	}
+
+	// write trailers
+	trailerHeaders := headers.NewHeaders()
+
+	trailerHeader, ok := h.Get("Trailer")
+
+	if ok {
+		trailerFieldNames := strings.Split(trailerHeader, ", ")
+
+		trailerFields := map[string]string{
+			trailerHeaderValues[0]: fmt.Sprintf("%x", sha256.Sum256(body)),
+			trailerHeaderValues[1]: strconv.Itoa(len(body)),
+		}
+
+		for _, trailerFieldName := range trailerFieldNames {
+			trailerHeaders.Replace(trailerFieldName, trailerFields[trailerFieldName])
+
+		}
+	}
+
+	if writeTrailerErr := w.WriteTrailers(trailerHeaders); writeTrailerErr != nil {
+		log.Printf("write trailers failed: %v", writeTrailerErr)
 	}
 }

@@ -1263,3 +1263,64 @@ go run ./cmd/httpserver
 printf 'GET /httpbin/stream/2 HTTP/1.1\r\nHost: localhost:42069\r\nConnection: close\r\n\r\n' | nc localhost 42069
 curl --raw localhost:42069/httpbin/stream/2   # curl hides chunks unless --raw
 ```
+
+### Step 27 - Trailers (`internal/response`, `cmd/httpserver`)
+
+Headers sent **after** a chunked body, for values only known once the body is done (e.g. a hash)
+
+```text
+HTTP/1.1 200 OK
+Transfer-Encoding: chunked
+Trailer: X-Content-SHA256, X-Content-Length   ← announce trailer names up front
+
+400
+...1024 bytes...
+0                                             ← end of chunks
+X-Content-SHA256: bc45051a...                 ← trailers go between "0\r\n"
+X-Content-Length: 4096                        ←   and the final "\r\n"
+
+```
+
+That's why the end of chunked encoding is `0\r\n\r\n`: the empty line closes an (empty) trailer section
+
+Split the end marker in the writer:
+
+```go
+func (w *Writer) WriteChunkedBodyDone() (int, error) {
+	// "0\r\n" only, then state -> writerStateTrailer
+}
+
+func (w *Writer) WriteTrailers(h headers.Headers) error {
+	// state must be writerStateTrailer
+	// "key: value\r\n" each, then the final "\r\n" (always, even with no trailers)
+}
+```
+
+- state moves only after a successful write
+- a chunked response must always end with `WriteTrailers`, or the final `\r\n` is missing
+
+Proxy (`/httpbin/range/4096`):
+
+```text
+headers: + Trailer (two Set calls join to "X-Content-SHA256, X-Content-Length")
+loop:    write chunk → body = append(body, buf[:n]...)
+after:   Done → trailers: sha256.Sum256(body) as "%x", strconv.Itoa(len(body)) → WriteTrailers
+```
+
+- `sha256.Sum256` returns `[32]byte` -> `%x` makes the 64-char hex string
+- `Read` doesn't always fill the buffer (`400 400 400 31a e6`) -> chunk size is `n`, not 1024
+- keeping `body` holds the whole response in memory; fine for 4 KB, for big responses hash while streaming:
+
+```go
+hasher := sha256.New()     // an io.Writer
+hasher.Write(buf[:n])      // in the loop
+hasher.Sum(nil)            // same hash, ~100 bytes of state
+```
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+curl --raw -i localhost:42069/httpbin/range/4096          # chunks + trailers (plain curl hides trailers)
+curl -s https://httpbingo.org/range/4096 | shasum -a 256  # must match x-content-sha256
+```

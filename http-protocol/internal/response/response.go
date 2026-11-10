@@ -27,6 +27,7 @@ const (
 	writerStateStatusLine writerState = iota
 	writerStateHeaders
 	writerStateBody
+	writerStateTrailer
 )
 
 type Writer struct {
@@ -136,6 +137,38 @@ func (w *Writer) WriteChunkedBody(body []byte) (int, error) {
 // write chunk encoding end
 func (w *Writer) WriteChunkedBodyDone() (int, error) {
 
-	// write end line 0\r\n\r\n
-	return w.WriteBody([]byte("0\r\n\r\n"))
+	// write chunk end line 0\r\n
+	n, err := w.WriteBody([]byte("0\r\n"))
+
+	if err != nil {
+		return n, err
+	}
+
+	w.state = writerStateTrailer
+
+	return n, nil
+}
+
+func (w *Writer) WriteTrailers(h headers.Headers) error {
+	if w.state != writerStateTrailer {
+		return fmt.Errorf("cannot write trailers in state %d", w.state)
+	}
+
+	for key, value := range h {
+		_, err := fmt.Fprintf(w.connection, "%s: %s\r\n", key, value)
+
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err := fmt.Fprintf(w.connection, "\r\n")
+
+	if err != nil {
+		return err
+	}
+
+	w.state = writerStateBody
+
+	return nil
 }
