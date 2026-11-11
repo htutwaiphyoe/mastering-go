@@ -95,3 +95,7 @@ func (h Headers) Replace(key, value string) {
 
 	h[key] = value
 }
+
+func (h Headers) Remove(key string) {
+	delete(h, strings.ToLower(key))
+}

@@ -92,3 +92,50 @@ func (w *Writer) WriteBody(body []byte) (int, error) {
 
 	return w.connection.Write(body)
 }
+
+// write chunk encoding
+func (w *Writer) WriteChunkedBody(body []byte) (int, error) {
+
+	// check write state is body
+	if w.state != writerStateBody {
+		return 0, fmt.Errorf("cannot write body in state %d", w.state)
+	}
+
+	// get the chunk length
+	chunkSize := len(body)
+
+	// define no of total byte write
+	noOfTotalByteWrite := 0
+
+	// if 0, skip
+	if chunkSize == 0 {
+		return 0, nil
+	}
+
+	// if not, write the size line hex\r\n
+	noOfByteSizeLineWrite, sizeErr := fmt.Fprintf(w.connection, "%x\r\n", chunkSize)
+
+	if sizeErr != nil {
+		return 0, sizeErr
+	}
+
+	noOfTotalByteWrite += noOfByteSizeLineWrite
+
+	// if not, write the data line data\r\n
+	noOfByteBodyLineWrite, err := fmt.Fprintf(w.connection, "%s\r\n", body)
+
+	noOfTotalByteWrite += noOfByteBodyLineWrite
+
+	if err != nil {
+		return noOfTotalByteWrite, err
+	}
+
+	return noOfTotalByteWrite, nil
+}
+
+// write chunk encoding end
+func (w *Writer) WriteChunkedBodyDone() (int, error) {
+
+	// write end line 0\r\n\r\n
+	return w.WriteBody([]byte("0\r\n\r\n"))
+}

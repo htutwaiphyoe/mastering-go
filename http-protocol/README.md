@@ -1203,3 +1203,63 @@ curl -i localhost:42069/yourproblem   # 400, text/html, 159 bytes
 curl -i localhost:42069/myproblem     # 500, text/html, 183 bytes
 curl -i localhost:42069/              # 200, text/html, 148 bytes
 ```
+
+### Step 26 - Chunked encoding (`internal/response`, `internal/headers`, `cmd/httpserver`)
+
+Send a body in pieces as it arrives, without knowing its total size up front
+
+```text
+HTTP/1.1 200 OK
+Transfer-Encoding: chunked      ← no Content-Length
+
+1E                              ← chunk size in hex
+I could go for a cup of coffee  ← exactly that many bytes
+C
+But not Java
+0                               ← zero-size chunk = end of body
+                                ← empty line
+```
+
+Writer methods:
+
+```go
+func (w *Writer) WriteChunkedBody(body []byte) (int, error) {
+	// state must be body; empty body -> skip (a 0 chunk would end the stream)
+	// "%x\r\n" size line, then data + "\r\n"; returns total bytes written
+}
+
+func (w *Writer) WriteChunkedBodyDone() (int, error) {
+	return w.WriteBody([]byte("0\r\n\r\n"))
+}
+```
+
+- `%x` prints hex (30 -> `1e`)
+- returning `len(body)` is the `io.Writer` convention (caller's bytes only); total wire bytes is the course's choice, both work here
+
+`headers.Remove` -> `delete(h, strings.ToLower(key))`; must lowercase like `Set`, or `Content-Length` is never found
+
+Proxy `/httpbin/x` -> `https://httpbingo.org/x`:
+
+```text
+http.Get(url) → error? → 500 page
+defer resp.Body.Close()
+200 status line → default headers - Content-Length + Transfer-Encoding: chunked
+loop: n, err := resp.Body.Read(buf[:1024])
+	n > 0      → WriteChunkedBody(buf[:n])   (write failed → return, client is gone)
+	io.EOF     → break
+	other err  → log, return (missing 0 chunk tells the client it was cut)
+WriteChunkedBodyDone()
+```
+
+- `switch {` with no value -> each `case` is any condition, so `strings.HasPrefix` works
+- write `n` bytes before checking `err`: data can come with `io.EOF` (same as the request parser)
+- `buf[:n]`, not `buf`: the rest is old data
+- after headers are sent, the status can't change -> a mid-stream error can only log and stop
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+printf 'GET /httpbin/stream/2 HTTP/1.1\r\nHost: localhost:42069\r\nConnection: close\r\n\r\n' | nc localhost 42069
+curl --raw localhost:42069/httpbin/stream/2   # curl hides chunks unless --raw
+```

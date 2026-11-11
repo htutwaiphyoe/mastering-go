@@ -1,12 +1,16 @@
 package main
 
 import (
+	"errors"
 	"http-protocol/internal/request"
 	"http-protocol/internal/response"
 	"http-protocol/internal/server"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -66,11 +70,18 @@ const successHTML = `<html>
 `
 
 func handler(w *response.Writer, req *request.Request) {
-	switch req.RequestLine.RequestTarget {
-	case "/yourproblem":
+
+	switch {
+	case req.RequestLine.RequestTarget == "/yourproblem":
 		respondHTML(w, response.StatusCodeBadRequest, badRequestHTML)
-	case "/myproblem":
+
+	case req.RequestLine.RequestTarget == "/myproblem":
 		respondHTML(w, response.StatusCodeInternalServerError, internalErrorHTML)
+
+		// if it is proxy
+	case strings.HasPrefix(req.RequestLine.RequestTarget, "/httpbin/"):
+		proxyHandler(w, req)
+
 	default:
 		respondHTML(w, response.StatusCodeSuccess, successHTML)
 	}
@@ -93,5 +104,88 @@ func respondHTML(w *response.Writer, statusCode response.StatusCode, body string
 
 	if _, err := w.WriteBody([]byte(body)); err != nil {
 		log.Printf("write body failed: %v", err)
+	}
+}
+
+func proxyHandler(w *response.Writer, req *request.Request) {
+	// get resource path
+	path := strings.TrimPrefix(req.RequestLine.RequestTarget, "/httpbin/")
+
+	// build url
+	url := "https://httpbingo.org/" + path
+
+	// fetch data
+	fetchRes, fetchError := http.Get(url)
+
+	// if err
+	if fetchError != nil {
+		// respond 500
+		respondHTML(w, response.StatusCodeInternalServerError, internalErrorHTML)
+		return
+	}
+
+	// close the fetch
+	defer fetchRes.Body.Close()
+
+	// write status line
+	if err := w.WriteStatusLine(response.StatusCodeSuccess); err != nil {
+		log.Printf("write status line failed: %v", err)
+		return
+	}
+
+	// get headers
+	h := response.GetDefaultHeaders(0)
+
+	// remove content-length header
+	h.Remove("Content-Length")
+
+	// set transfer-encoding header
+	h.Replace("Transfer-Encoding", "chunked")
+
+	// write headers
+	if err := w.WriteHeaders(h); err != nil {
+		log.Printf("write headers failed: %v", err)
+		return
+	}
+
+	// define chunk of byte
+	buffer := make([]byte, 1024)
+
+	// loop the response read
+	for {
+
+		// the read response with buffer
+		noOfByteRead, readErr := fetchRes.Body.Read(buffer)
+
+		// if there is chunk
+		if noOfByteRead > 0 {
+			// write the chunk
+			_, writeErr := w.WriteChunkedBody(buffer[:noOfByteRead])
+
+			// if write err
+			if writeErr != nil {
+				// log and exit
+				log.Printf("write chunk failed: %v", writeErr)
+				return
+			}
+		}
+
+		// if err is end of body
+		if errors.Is(readErr, io.EOF) {
+			// stop the loop
+			break
+		}
+
+		// if read error
+		if readErr != nil {
+			// log and exit
+			log.Printf("read response failed: %v", readErr)
+			return
+		}
+	}
+
+	// write the chunk ended response
+	if _, chunkedDoneErr := w.WriteChunkedBodyDone(); chunkedDoneErr != nil {
+		log.Printf("write chunk end failed: %v", chunkedDoneErr)
 	}
 }
