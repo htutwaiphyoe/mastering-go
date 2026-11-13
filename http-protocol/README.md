@@ -2,6 +2,12 @@
 
 [Course](https://www.boot.dev/courses/learn-http-protocol-golang)
 
+## Certificate
+
+Completed on December 29, 2026 🎉
+
+![Boot.dev certificate of completion - Learn the HTTP Protocol in Go](certificate.png)
+
 Goal -> build our own HTTP/1.1 on top of Go's TCP (`net`), no `net/http`
 
 ## Chapter 1 - HTTP Stream
