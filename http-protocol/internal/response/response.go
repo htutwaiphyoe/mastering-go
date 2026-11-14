@@ -21,41 +21,37 @@ var reasons = map[StatusCode]string{
 	StatusCodeInternalServerError: "Internal Server Error",
 }
 
-type WriterState int
+type writerState int
 
 const (
-	StatusLine WriterState = iota
-	Headers
-	Body
+	writerStateStatusLine writerState = iota
+	writerStateHeaders
+	writerStateBody
 )
 
 type Writer struct {
-	Connection io.Writer
-	state      WriterState
+	connection io.Writer
+	state      writerState
 }
 
 func NewWriter(connection io.Writer) *Writer {
 	return &Writer{
-		Connection: connection,
-		state:      StatusLine,
+		connection: connection,
+		state:      writerStateStatusLine,
 	}
 }
 
 func (w *Writer) WriteStatusLine(statusCode StatusCode) error {
 
-	if w.state != StatusLine {
+	if w.state != writerStateStatusLine {
 		return fmt.Errorf("cannot write status line in state %d", w.state)
 	}
 
-	_, err := fmt.Fprintf(w.Connection, "HTTP/1.1 %d %s\r\n", statusCode, reasons[statusCode])
+	defer func() { w.state = writerStateHeaders }()
 
-	if err != nil {
-		return err
-	}
+	_, err := fmt.Fprintf(w.connection, "HTTP/1.1 %d %s\r\n", statusCode, reasons[statusCode])
 
-	w.state = Headers
-
-	return nil
+	return err
 
 }
 
@@ -70,35 +66,29 @@ func GetDefaultHeaders(contentLength int) headers.Headers {
 }
 
 func (w *Writer) WriteHeaders(headers headers.Headers) error {
-	if w.state != Headers {
+	if w.state != writerStateHeaders {
 		return fmt.Errorf("cannot write headers in state %d", w.state)
 	}
 
+	defer func() { w.state = writerStateBody }()
+
 	for key, value := range headers {
-		_, err := fmt.Fprintf(w.Connection, "%s: %s\r\n", key, value)
+		_, err := fmt.Fprintf(w.connection, "%s: %s\r\n", key, value)
 
 		if err != nil {
 			return err
 		}
 	}
 
-	_, err := fmt.Fprintf(w.Connection, "\r\n")
+	_, err := fmt.Fprintf(w.connection, "\r\n")
 
-	if err != nil {
-		return err
-	}
-
-	w.state = Body
-
-	return nil
+	return err
 }
 
 func (w *Writer) WriteBody(body []byte) (int, error) {
-	if w.state != Body {
+	if w.state != writerStateBody {
 		return 0, fmt.Errorf("cannot write body in state %d", w.state)
 	}
 
-	n, err := w.Connection.Write(body)
-
-	return n, err
+	return w.connection.Write(body)
 }
