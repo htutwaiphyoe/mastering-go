@@ -1113,3 +1113,93 @@ curl -i localhost:42069/yourproblem   # 400, 31 bytes
 curl -i localhost:42069/myproblem     # 500, 16 bytes
 curl -i localhost:42069/              # 200, 15 bytes, "All good, frfr"
 ```
+
+### Step 25 - Response writer (`internal/response`, `internal/server`, `cmd/httpserver`)
+
+The handler now controls the whole response (status, headers, body) -> it can send HTML
+
+```go
+// before
+type Handler func(w io.Writer, req *request.Request) *HandlerError
+// after
+type Handler func(w *response.Writer, req *request.Request)
+```
+
+- old design was "wonky": errors were returned, success was written -> now both are written the same way
+- `HandlerError` and the buffer are gone; the handler sets its own `Content-Length`
+
+`response.Writer` with an order check:
+
+```go
+type WriterState int
+
+const (
+	StatusLine WriterState = iota
+	Headers
+	Body
+)
+
+type Writer struct {
+	Connection io.Writer
+	state      WriterState
+}
+
+func NewWriter(connection io.Writer) *Writer {
+	return &Writer{Connection: connection, state: StatusLine}
+}
+```
+
+- `WriteStatusLine` -> `WriteHeaders` -> `WriteBody`; each checks the state first, moves it to the **next** step only after a successful write
+- wrong order -> error like `cannot write headers in state 0`
+- `WriteBody` stays in `Body` -> the body can be written in pieces
+- pointer receivers `(w *Writer)` -> a value receiver changes a copy, the state would never move
+- a constructor is a plain function (`NewWriter`), not a method: you don't have a `Writer` yet
+
+`server.handle` is now tiny:
+
+```text
+parse request → error? → plain-text 400 with err.Error()
+writer := response.NewWriter(conn) → server.handler(writer, req)
+```
+
+`headers.Replace` -> overrides instead of joining:
+
+```go
+func (h Headers) Replace(key, value string) {
+	h[strings.ToLower(key)] = strings.TrimSpace(value)
+}
+```
+
+- `Set("Content-Type", "text/html")` after the defaults would give `text/plain, text/html`
+
+Handler in `main`:
+
+```go
+func handler(w *response.Writer, req *request.Request) {
+	switch req.RequestLine.RequestTarget {
+	case "/yourproblem":
+		respondHTML(w, response.StatusCodeBadRequest, badRequestHTML)
+	case "/myproblem":
+		respondHTML(w, response.StatusCodeInternalServerError, internalErrorHTML)
+	default:
+		respondHTML(w, response.StatusCodeSuccess, successHTML)
+	}
+}
+
+func respondHTML(w *response.Writer, statusCode response.StatusCode, body string) {
+	// status line → default headers with len(body) + Replace Content-Type text/html → headers → body
+	// each step logs its error and returns early
+}
+```
+
+- HTML in package-level `const` raw strings (backticks) -> every space and newline is part of the body, `len(body)` counts them
+- course tests are exact-match -> paste the HTML with the same indentation
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+curl -i localhost:42069/yourproblem   # 400, text/html, 159 bytes
+curl -i localhost:42069/myproblem     # 500, text/html, 183 bytes
+curl -i localhost:42069/              # 200, text/html, 148 bytes
+```

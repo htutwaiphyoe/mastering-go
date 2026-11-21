@@ -85,3 +85,13 @@ func (h Headers) Get(key string) (value string, ok bool) {
 
 	return value, ok
 }
+
+func (h Headers) Replace(key, value string) {
+	// transform key to lower case
+	key = strings.ToLower(key)
+
+	// remove space in value
+	value = strings.TrimSpace(value)
+
+	h[key] = value
+}

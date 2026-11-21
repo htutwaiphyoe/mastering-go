@@ -1352,3 +1352,140 @@ Otherwise, it should just write the string "All good, frfr\n" to the response bo
 Remember, our Handler is responsible for reporting errors or writing the body. Our server implementation takes care of the rest for now.
 
 Run and submit the CLI tests.
+
+## Code Review
+
+I just want to point out a few of the ways I implemented some of this, and talk through some of the decisions. First the Serve and listen functions:
+
+func Serve(port int, handler Handler) (*Server, error) {
+	listener, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{
+		handler:  handler,
+		listener: listener,
+	}
+	go s.listen()
+	return s, nil
+}
+
+func (s *Server) listen() {
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			if s.closed.Load() {
+				return
+			}
+			log.Printf("Error accepting connection: %v", err)
+			continue
+		}
+		go s.handle(conn)
+	}
+}
+
+You'll notice they're very similar to our original TCP listener, with the added handler to actually handle and respond to the HTTP request. In fact, the interesting part is that handle method:
+
+func (s *Server) handle(conn net.Conn) {
+	defer conn.Close()
+	req, err := request.RequestFromReader(conn)
+	if err != nil {
+		hErr := &HandlerError{
+			StatusCode: response.StatusCodeBadRequest,
+			Message:    err.Error(),
+		}
+		hErr.Write(conn)
+		return
+	}
+	buf := bytes.NewBuffer([]byte{})
+	hErr := s.handler(buf, req)
+	if hErr != nil {
+		hErr.Write(conn)
+		return
+	}
+	b := buf.Bytes()
+	response.WriteStatusLine(conn, response.StatusCodeSuccess)
+	headers := response.GetDefaultHeaders(len(b))
+	response.WriteHeaders(conn, headers)
+	conn.Write(b)
+	return
+}
+
+Some interesting things to note:
+
+I used a "raw" net.Conn it implements both the io.Reader and io.Writer interfaces, so it works perfectly with our request.RequestFromReader and response.WriteX functions.
+
+Our user supplied handler functions are kinda wonky: in the event of an error, they return a *HandlerError and don't write to the io.Writer themselves, but in the event of success, they do write to the io.Writer themselves and don't return an error.
+
+## Refactor
+
+I'm not very happy with our current implementation. It constrains the user of our library (our main package for now, but hey, TheStartup™ is gonna monetize it eventually) in a few ways:
+
+Errors are always handled as plain text responses
+
+Headers are always the same
+
+Let's fix that! We're going to need a more flexible function signature for custom handlers. Instead of this:
+
+type Handler func(w io.Writer, req *request.Request) *HandlerError
+
+I'm thinking something more like this:
+
+type Handler func(w *response.Writer, req *request.Request)
+
+We'll create a new response.Writer struct that will allow the user to modify the headers, status code, and body of the response as they see fit. This will give them control to respond to HTTP requests in any way they want, while still encapsulating some of the boilerplate logic.
+
+Assignment
+The goal here is to change our handler in the httpserver's main package to respond with HTML instead of plain text. To do this, we'll need to:
+
+Ensure that the handler function can write a raw []byte to the response body, even in the event of an error.
+
+Give the handler function control over response headers (to set Content-Type to text/html).
+
+Update your response package to export the following (and go implement the innards):
+
+type Writer struct
+
+func (w *Writer) WriteStatusLine(statusCode StatusCode) error
+
+func (w *Writer) WriteHeaders(headers headers.Headers) error
+
+func (w *Writer) WriteBody(p []byte) (int, error)
+
+Okay, this part is optional, but I thought it was a nice touch. I added a writerState field to my Writer struct that ensures that the user of my library calls WriteStatusLine, WriteHeaders, and WriteBody in the correct order. It just gives them a nice explicit error if they do stuff out of order.
+
+Update the handler in your httpserver's main package to use the new package. Use HTML instead of plain text. Here's the HTML to use:
+
+<html>
+  <head>
+    <title>400 Bad Request</title>
+  </head>
+  <body>
+    <h1>Bad Request</h1>
+    <p>Your request honestly kinda sucked.</p>
+  </body>
+</html>
+
+<html>
+  <head>
+    <title>500 Internal Server Error</title>
+  </head>
+  <body>
+    <h1>Internal Server Error</h1>
+    <p>Okay, you know what? This one is on me.</p>
+  </body>
+</html>
+
+<html>
+  <head>
+    <title>200 OK</title>
+  </head>
+  <body>
+    <h1>Success!</h1>
+    <p>Your request was an absolute banger.</p>
+  </body>
+</html>
+
+You might need to expose a new method from your headers package so that you can override the default headers for a key instead of adding to them.
+
+Run and submit the CLI tests.

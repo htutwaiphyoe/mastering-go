@@ -215,4 +215,22 @@ func TestHeadersParse(t *testing.T) {
 	_, _, err = headers.Parse(data)
 	require.NoError(t, err)
 	assert.Equal(t, ", later", headers["x-empty"])
+
+	// Test: Replace overrides instead of joining
+	headers = NewHeaders()
+	headers.Set("Content-Type", "text/plain")
+	headers.Replace("Content-Type", "text/html")
+	assert.Equal(t, "text/html", headers["content-type"])
+
+	// Test: Replace on a missing key adds it
+	headers = NewHeaders()
+	headers.Replace("X-Custom", "  value  ")
+	assert.Equal(t, "value", headers["x-custom"])
+
+	// Test: Replace is case insensitive
+	headers = NewHeaders()
+	headers.Set("content-type", "text/plain")
+	headers.Replace("CONTENT-TYPE", "text/html")
+	assert.Equal(t, "text/html", headers["content-type"])
+	assert.Len(t, headers, 1)
 }

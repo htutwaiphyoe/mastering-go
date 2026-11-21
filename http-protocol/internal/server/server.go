@@ -1,11 +1,9 @@
 package server
 
 import (
-	"bytes"
 	"fmt"
 	"http-protocol/internal/request"
 	"http-protocol/internal/response"
-	"io"
 	"log"
 	"net"
 	"sync/atomic"
@@ -17,19 +15,7 @@ type Server struct {
 	handler  Handler
 }
 
-type Handler func(w io.Writer, req *request.Request) *HandlerError
-
-type HandlerError struct {
-	StatusCode response.StatusCode
-	Message    string
-}
-
-// generic write function for full HTTP response
-func (handlerError *HandlerError) Write(w io.Writer) {
-	response.WriteStatusLine(w, handlerError.StatusCode)
-	response.WriteHeaders(w, response.GetDefaultHeaders(len(handlerError.Message)))
-	w.Write([]byte(handlerError.Message))
-}
+type Handler func(w *response.Writer, req *request.Request)
 
 // server function for creating server
 func Serve(port int, handler Handler) (*Server, error) {
@@ -94,45 +80,28 @@ func (server *Server) handle(connection net.Conn) {
 	// parse the request data from connection
 	req, readerErr := request.RequestFromReader(connection)
 
+	// create response writer from connection
+	writer := response.NewWriter(connection)
+
 	// if err
 	if readerErr != nil {
 		// return bad request
-		handlerError := &HandlerError{StatusCode: response.StatusCodeBadRequest, Message: readerErr.Error()}
-		handlerError.Write(connection)
+		body := readerErr.Error()
+		if err := writer.WriteStatusLine(response.StatusCodeBadRequest); err != nil {
+			log.Printf("write status line failed: %v", err)
+			return
+		}
+		if err := writer.WriteHeaders(response.GetDefaultHeaders(len(body))); err != nil {
+			log.Printf("write headers failed: %v", err)
+			return
+		}
+		if _, err := writer.WriteBody([]byte(body)); err != nil {
+			log.Printf("write body failed: %v", err)
+		}
 		return
 	}
 
-	// create io buffer for server handler to write user's body data
-	var buffer bytes.Buffer
-
-	// call user's handler with io buffer and request data
-	serverHandlerError := server.handler(&buffer, req)
-
-	// if user's handler return error
-	if serverHandlerError != nil {
-		serverHandlerError.Write(connection)
-		return
-	}
-
-	// get default headers with user's handler's body data
-	defaultHeaders := response.GetDefaultHeaders(buffer.Len())
-
-	// send status line response
-	if err := response.WriteStatusLine(connection, response.StatusCodeSuccess); err != nil {
-		log.Printf("write status line failed: %v", err)
-		return
-	}
-
-	// send headers response
-	if err := response.WriteHeaders(connection, defaultHeaders); err != nil {
-		log.Printf("write header failed: %v", err)
-		return
-	}
-
-	// send body response
-	if _, err := connection.Write(buffer.Bytes()); err != nil {
-		log.Printf("write body failed: %v", err)
-		return
-	}
+	// call user's handler with response writer and request data
+	server.handler(writer, req)
 
 }
