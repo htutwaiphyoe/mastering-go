@@ -1049,3 +1049,67 @@ connection: close\r\n
 content-type: text/plain\r\n
 \r\n
 ```
+
+### Step 24 - Handler (`internal/server`, `cmd/httpserver`)
+
+The user of `server` decides the response -> like `http.HandlerFunc` in Go or the callback in Express
+
+```go
+type Handler func(w io.Writer, req *request.Request) *HandlerError
+
+type HandlerError struct {
+	StatusCode response.StatusCode
+	Message    string
+}
+
+func (handlerError *HandlerError) Write(w io.Writer) {
+	response.WriteStatusLine(w, handlerError.StatusCode)
+	response.WriteHeaders(w, response.GetDefaultHeaders(len(handlerError.Message)))
+	w.Write([]byte(handlerError.Message))
+}
+```
+
+- `Serve(port, handler)` -> stores the handler in `Server`
+- `HandlerError.Write` -> every error response goes through one place (DRY)
+- `StatusCode` is `response.StatusCode`, not `string` -> goes straight into `WriteStatusLine`
+
+`handle` now:
+
+```text
+parse request (RequestFromReader)
+  └ error? → 400 HandlerError with err.Error(), return
+empty bytes.Buffer → handler(&buffer, req)
+  ├ HandlerError? → write it, return
+  └ nil → 200 status line → default headers (Content-Length = buffer.Len()) → buffer.Bytes()
+```
+
+- `var buffer bytes.Buffer` -> zero value is ready; pass `&buffer` (its `Write` has a pointer receiver)
+- why a buffer -> `Content-Length` must be sent before the body, and a handler that fails halfway can still turn into a clean error response
+- `return` after writing an error -> otherwise the handler runs with `req == nil` and panics
+- `:=` needs at least one new variable; `*HandlerError` is not an `error` (no `Error()` method) -> give it its own name
+
+Handler in `main`:
+
+```go
+func(w io.Writer, req *request.Request) *server.HandlerError {
+	if req.RequestLine.RequestTarget == "/yourproblem" {
+		return &server.HandlerError{StatusCode: response.StatusCodeBadRequest, Message: "Your problem is not my problem\n"}
+	}
+	if req.RequestLine.RequestTarget == "/myproblem" {
+		return &server.HandlerError{StatusCode: response.StatusCodeInternalServerError, Message: "Woopsie, my bad\n"}
+	}
+	w.Write([]byte("All good, frfr\n"))
+	return nil // nil = no error
+}
+```
+
+- `server.HandlerError` works inside `server, err := server.Serve(...)` -> the new variable only takes the name after that line
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+curl -i localhost:42069/yourproblem   # 400, 31 bytes
+curl -i localhost:42069/myproblem     # 500, 16 bytes
+curl -i localhost:42069/              # 200, 15 bytes, "All good, frfr"
+```

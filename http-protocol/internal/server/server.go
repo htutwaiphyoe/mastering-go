@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
+	"http-protocol/internal/request"
 	"http-protocol/internal/response"
+	"io"
 	"log"
 	"net"
 	"sync/atomic"
@@ -11,10 +14,24 @@ import (
 type Server struct {
 	listener net.Listener
 	closed   atomic.Bool
+	handler  Handler
+}
+
+type Handler func(w io.Writer, req *request.Request) *HandlerError
+
+type HandlerError struct {
+	StatusCode response.StatusCode
+	Message    string
+}
+
+func (handlerError *HandlerError) Write(w io.Writer) {
+	response.WriteStatusLine(w, handlerError.StatusCode)
+	response.WriteHeaders(w, response.GetDefaultHeaders(len(handlerError.Message)))
+	w.Write([]byte(handlerError.Message))
 }
 
 // server function for creating server
-func Serve(port int) (*Server, error) {
+func Serve(port int, handler Handler) (*Server, error) {
 	// create tcp listener with user-defined port
 	listener, listenerErr := net.Listen("tcp", fmt.Sprintf(":%d", port))
 
@@ -24,7 +41,7 @@ func Serve(port int) (*Server, error) {
 	}
 
 	// create server instance with the listener
-	server := &Server{listener: listener}
+	server := &Server{listener: listener, handler: handler}
 
 	// listen requests in goroutine
 	go server.listen()
@@ -73,9 +90,37 @@ func (server *Server) handle(connection net.Conn) {
 	// close the connection
 	defer connection.Close()
 
-	response.WriteStatusLine(connection, response.StatusCodeSuccess)
-	if err := response.WriteHeaders(connection, response.GetDefaultHeaders(0)); err != nil {
-		log.Printf("write status line: %v", err)
+	req, readerErr := request.RequestFromReader(connection)
+
+	if readerErr != nil {
+		handlerError := &HandlerError{StatusCode: response.StatusCodeBadRequest, Message: readerErr.Error()}
+		handlerError.Write(connection)
+		return
+	}
+
+	var buffer bytes.Buffer
+
+	serverHandlerError := server.handler(&buffer, req)
+
+	if serverHandlerError != nil {
+		serverHandlerError.Write(connection)
+		return
+	}
+
+	defaultHeaders := response.GetDefaultHeaders(buffer.Len())
+
+	if err := response.WriteStatusLine(connection, response.StatusCodeSuccess); err != nil {
+		log.Printf("write status line failed: %v", err)
+		return
+	}
+
+	if err := response.WriteHeaders(connection, defaultHeaders); err != nil {
+		log.Printf("write header failed: %v", err)
+		return
+	}
+
+	if _, err := connection.Write(buffer.Bytes()); err != nil {
+		log.Printf("write body failed: %v", err)
 		return
 	}
 
