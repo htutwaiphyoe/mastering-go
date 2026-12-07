@@ -969,3 +969,83 @@ curl -v http://localhost:42069
 <
 Hello World!
 ```
+
+### Step 23 - Response (`internal/response`)
+
+A response has the same message format as a request, only the start-line is a **status-line**
+
+```text
+status-line = HTTP-version SP status-code SP [ reason-phrase ]
+```
+
+```go
+type StatusCode int
+
+const (
+	StatusCodeSuccess             StatusCode = 200
+	StatusCodeBadRequest          StatusCode = 400
+	StatusCodeInternalServerError StatusCode = 500
+)
+
+var reasons = map[StatusCode]string{
+	StatusCodeSuccess:             "OK",
+	StatusCodeBadRequest:          "Bad Request",
+	StatusCodeInternalServerError: "Internal Server Error",
+}
+
+func WriteStatusLine(w io.Writer, statusCode StatusCode) error {
+	_, err := fmt.Fprintf(w, "HTTP/1.1 %d %s\r\n", statusCode, reasons[statusCode])
+	return err
+}
+```
+
+- constants start with a capital -> exported, `server` can use them
+- a map can't be `const` -> `var` (or a `switch`)
+- missing map key -> `""` -> unknown code gives `"HTTP/1.1 999 \r\n"` (the RFC wants the space kept)
+- version is always `1.1` -> it describes **the server**, not the client's request
+- `fmt.Fprintf(w, ...)` writes to any `io.Writer`; `Scanf` reads, the opposite
+- `%d` for numbers, `%s` for strings
+
+Default headers + writing them:
+
+```go
+func GetDefaultHeaders(contentLength int) headers.Headers {
+	h := headers.NewHeaders()
+	h.Set("Content-Length", strconv.Itoa(contentLength))
+	h.Set("Connection", "close")
+	h.Set("Content-Type", "text/plain")
+	return h
+}
+
+func WriteHeaders(w io.Writer, headers headers.Headers) error {
+	for key, value := range headers {
+		if _, err := fmt.Fprintf(w, "%s: %s\r\n", key, value); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(w, "\r\n") // blank line ends the headers
+	return err
+}
+```
+
+- `strconv.Itoa` -> int to string (opposite of `Atoi` in the body step)
+- `Connection: close` -> no keep-alive yet
+- keys come out lowercase (`Set` lowercases) -> fine, header names are case-insensitive
+- header order is random (map) -> fine, order doesn't matter
+
+`handle` in the server now uses them:
+
+```go
+response.WriteStatusLine(connection, response.StatusCodeSuccess)
+response.WriteHeaders(connection, response.GetDefaultHeaders(0))
+```
+
+Raw response:
+
+```text
+HTTP/1.1 200 OK\r\n
+content-length: 0\r\n
+connection: close\r\n
+content-type: text/plain\r\n
+\r\n
+```

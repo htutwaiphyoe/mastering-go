@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"http-protocol/internal/response"
 	"log"
 	"net"
 	"sync/atomic"
@@ -72,13 +73,10 @@ func (server *Server) handle(connection net.Conn) {
 	// close the connection
 	defer connection.Close()
 
-	// response to connection with writer
-	response := "HTTP/1.1 200 OK\r\n" + // Status line
-		"Content-Type: text/plain\r\n" + // Example header
-		"Content-Length: 13\r\n" + // Content length header
-		"\r\n" + // Blank line to separate headers from the body
-		"Hello World!\n" // Body
-	connection.Write([]byte(response))
-	return
+	response.WriteStatusLine(connection, response.StatusCodeSuccess)
+	if err := response.WriteHeaders(connection, response.GetDefaultHeaders(0)); err != nil {
+		log.Printf("write status line: %v", err)
+		return
+	}
 
 }
