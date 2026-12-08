@@ -2,57 +2,15 @@ package main
 
 import (
 	"fmt"
-	"io"
+	"http-protocol/internal/request"
 	"log"
 	"net"
-	"strings"
 )
 
-func getLinesChannel(file io.ReadCloser) <-chan string {
-	line := make(chan string)
-
-	go func() {
-		defer file.Close()
-		defer close(line)
-
-		buffer := make([]byte, 8)
-		part := ""
-
-		for {
-			n, err := file.Read(buffer)
-
-			if err != nil {
-				if err == io.EOF {
-					if part != "" {
-						line <- part
-					}
-					break
-				}
-				log.Fatal(err)
-			}
-
-			if n > 0 {
-				chunk := string(buffer[:n])
-				if strings.ContainsAny(chunk, "\n") {
-					parts := strings.Split(chunk, "\n")
-					for _, p := range parts[:len(parts)-1] {
-						line <- part + p
-						part = ""
-					}
-					part = parts[len(parts)-1]
-				} else {
-					part = part + chunk
-				}
-			}
-
-		}
-	}()
-
-	return line
-}
+const port = ":42069"
 
 func main() {
-	listener, err := net.Listen("tcp", ":42069")
+	listener, err := net.Listen("tcp", port)
 
 	if err != nil {
 		log.Fatal(err)
@@ -64,16 +22,22 @@ func main() {
 		connection, err := listener.Accept()
 
 		if err != nil {
-			log.Fatal(err)
+			log.Fatalf("error: %s\n", err.Error())
+
 		}
 
-		fmt.Println("Connection accepted")
+		fmt.Println("Accepted connection from", connection.RemoteAddr())
 
-		for message := range getLinesChannel(connection) {
-			fmt.Println(message)
+		req, err := request.RequestFromReader(connection)
+
+		if err != nil {
+			log.Fatalf("error parsing request: %s\n", err.Error())
 		}
 
-		fmt.Println("Connection closed")
+		fmt.Println("Request line:")
+		fmt.Printf("- Method: %s\n", req.RequestLine.Method)
+		fmt.Printf("- Target: %s\n", req.RequestLine.RequestTarget)
+		fmt.Printf("- Version: %s\n", req.RequestLine.HttpVersion)
 	}
 
 }
