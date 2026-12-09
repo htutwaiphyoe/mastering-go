@@ -195,7 +195,7 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 	}
 
 	// get the read byte (no of character in requestLine + \r\n)
-	noOfByteRead := idx + 2
+	noOfByteRead := idx + len(endOfLine)
 
 	// return request struct, no of byte and err
 	return &RequestLine{
