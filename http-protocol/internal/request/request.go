@@ -2,13 +2,16 @@ package request
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
 
+type requestState int
+
 type Request struct {
 	RequestLine RequestLine
-	state       int
+	state       requestState
 }
 
 type RequestLine struct {
@@ -19,12 +22,15 @@ type RequestLine struct {
 
 // enum for request state
 const (
-	stateInitialized = iota
+	stateInitialized requestState = iota
 	stateDone
 )
 
 // define buffer size
 const bufferSize = 8
+
+// end of line
+const endOfLine = "\r\n"
 
 func RequestFromReader(reader io.Reader) (*Request, error) {
 	// define buffer
@@ -53,7 +59,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		noOfReadLength, readerErr := reader.Read(buffer[readToIndex:])
 
 		// if err
-		if readerErr != nil && readerErr != io.EOF {
+		if readerErr != nil && !errors.Is(readerErr, io.EOF) {
 			// return err
 			return nil, readerErr
 		}
@@ -77,7 +83,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		readToIndex -= noOfByteParsed
 
 		// if end of fun err from reader
-		if readerErr == io.EOF {
+		if errors.Is(readerErr, io.EOF) {
 
 			// if state is not done yet
 			if request.state != stateDone {
@@ -139,7 +145,7 @@ func (request *Request) parse(data []byte) (int, error) {
 func parseRequestLine(data string) (*RequestLine, int, error) {
 
 	// find request text has new line "GET /coffee HTTP/1.1\r\n"
-	idx := strings.Index(data, "\r\n")
+	idx := strings.Index(data, endOfLine)
 
 	// if no, return nil (eg: "GET /coffee HT")
 	if idx == -1 {
@@ -154,7 +160,7 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 
 	// if it has no 3 parts, return error
 	if len(requestParts) != 3 {
-		return nil, 0, errors.New("invalid request")
+		return nil, 0, fmt.Errorf("request line must have 3 parts: %q", requestParts)
 	}
 
 	// get method
@@ -162,13 +168,13 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 
 	// if no method, return error
 	if method == "" {
-		return nil, 0, errors.New("invalid method")
+		return nil, 0, fmt.Errorf("empty method: %q", method)
 	}
 
 	// if no http method, return error (GET, POST, PUT)
 	for _, r := range method {
 		if r < 'A' || r > 'Z' {
-			return nil, 0, errors.New("invalid method format")
+			return nil, 0, fmt.Errorf("invalid method: %q", method)
 		}
 	}
 
@@ -177,7 +183,7 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 
 	// if no target, return error
 	if target == "" {
-		return nil, 0, errors.New("invalid target")
+		return nil, 0, fmt.Errorf("empty target: %q", target)
 	}
 
 	// get http version
@@ -185,7 +191,7 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 
 	// if wrong format and version, return error (HTTP/1.1)
 	if len(httpVersion) != 2 || httpVersion[0] != "HTTP" || httpVersion[1] != "1.1" {
-		return nil, 0, errors.New("invalid version")
+		return nil, 0, fmt.Errorf("invalid version: %q", requestParts[2])
 	}
 
 	// get the read byte (no of character in requestLine + \r\n)
