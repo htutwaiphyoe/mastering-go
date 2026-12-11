@@ -393,3 +393,118 @@ Tests (`testify`):
 ```bash
 go test ./internal/request/
 ```
+
+### Step 12 - Parsing a stream
+
+TCP -> data in order, but **not complete** -> may get `GE`, then `T /coffee HT`, then `TP/1.1\r\n`
+
+-> parser must say "not done yet, give me more" instead of failing
+
+Same idea as `part` in `getLinesChannel`, but split into 2 jobs:
+
+| Job | Where |
+|-----|-------|
+| read chunks, keep unfinished bytes, drop used bytes | `RequestFromReader` |
+| "is there a full line yet?" -> parse it, say how many bytes used | `parseRequestLine` |
+| decide what to parse based on state | `parse` |
+
+#### 12.1 - `parseRequestLine` returns bytes consumed
+
+```go
+func parseRequestLine(data string) (*RequestLine, int, error)
+```
+
+- `idx := strings.Index(data, "\r\n")` -> position of CRLF, `-1` if not found
+  - not found -> `return nil, 0, nil` -> **not an error**, just need more data
+  - found -> parse only `data[:idx]`, return `idx + 2` (line + `\r\n`)
+- `strings.ContainsAny(s, "\r\n")` is wrong here -> means `\r` **or** `\n`, and gives no position
+- no loop, no reading inside -> only looks at the bytes it's given
+
+#### 12.2 - Parser state
+
+```go
+type Request struct {
+	RequestLine RequestLine
+	state       int // lowercase = private
+}
+
+const (
+	stateInitialized = iota // 0
+	stateDone               // 1
+)
+```
+
+- `iota` -> counts from 0 inside `const ( ... )` -> Go's simple "enum"
+
+#### 12.3 - `parse` method
+
+```go
+func (r *Request) parse(data []byte) (int, error)
+```
+
+- `(r *Request)` -> method on `Request`, pointer so `r.state = ...` changes the real request
+- `switch r.state`:
+  - initialized -> `parseRequestLine(string(data))`
+    - error -> return it
+    - `0` bytes -> `return 0, nil` (need more data)
+    - else -> save `RequestLine`, `state = stateDone`, return bytes used
+  - done -> error "trying to read data in a done state"
+  - default -> error "unknown state"
+
+#### 12.4 - `RequestFromReader` read loop (no more `io.ReadAll`)
+
+```go
+const bufferSize = 8
+
+buffer := make([]byte, bufferSize)
+readToIndex := 0
+request := &Request{state: stateInitialized}
+
+for request.state != stateDone {
+	// 1. buffer full -> grow 2x, copy old data
+	// 2. n, readerErr := reader.Read(buffer[readToIndex:])
+	// 3. real error (not EOF) -> return it
+	// 4. readToIndex += n
+	// 5. parsed, err := request.parse(buffer[:readToIndex])
+	// 6. copy(buffer, buffer[parsed:readToIndex])  -> leftover to the front
+	// 7. readToIndex -= parsed
+	// 8. EOF -> state != done ? "incomplete request" : break
+}
+return request, nil
+```
+
+- `buffer[readToIndex:]` -> read into the **empty** part
+- `buffer[:readToIndex]` -> parse only the **filled** part
+- `\r` and `\n` in different chunks -> fine, `strings.Index` searches everything collected so far
+- separate names `readerErr` / `parsedErr` -> one `err` gets overwritten by the next call
+
+EOF -> **check** the state, don't **set** it:
+
+- EOF = "sender stopped", not "request complete"
+- only `parse` knows if it found a full line -> only `parse` sets `stateDone`
+- handle EOF **after** parsing -> `io.Reader` may return the last bytes **and** `io.EOF` in one call
+
+| Input | set `state = done` on EOF (course tip) | check state on EOF |
+|-------|-------------------------------------|--------------------|
+| `""` | empty request, no error ❌ | `incomplete request` ✅ |
+| `GET / HTTP/1.1` (no `\r\n`) | empty request, no error ❌ | `incomplete request` ✅ |
+| last bytes + EOF in one `Read` | bytes lost ❌ | parsed ✅ |
+| good request | ✅ | ✅ |
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| `assignment mismatch: 2 variables but parseRequestLine returns 3 values` | new return value | `line, _, err := ...` |
+| panic: nil pointer on empty request | `nil, 0, nil` -> `*nil` | `if line == nil` -> error |
+| every good request -> `incomplete request line` | `HasPrefix(target, "/")` rejected `/coffee` + `nil` check before `err` hid it | `!HasPrefix`, check `err` first |
+| removed empty method / target checks -> tests fail | loop over `""` runs 0 times | keep `== ""` checks |
+| `undefined: parsedRequestLine` | old `return` left after rewrite | `return request, nil` |
+| every EOF -> error `EOF` | set `stateDone` but no `break`, fell into `err != nil` | handle EOF separately |
+| empty request -> no error | `state = stateDone` on EOF | check `state != stateDone` -> error |
+
+Chunk tests (`TestRequestChunkParse`):
+
+- `chunkReader` -> fake reader that returns `numBytesPerRead` bytes per `Read` -> simulates network chunks
+- test sizes from 1 to the whole request
+- `strings.NewReader` tests still pass -> one big chunk

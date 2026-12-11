@@ -8,6 +8,7 @@ import (
 
 type Request struct {
 	RequestLine RequestLine
+	state       int
 }
 
 type RequestLine struct {
@@ -16,30 +17,123 @@ type RequestLine struct {
 	Method        string
 }
 
+// enum for request state
+const (
+	stateInitialized = iota
+	stateDone
+)
+
+// define buffer size
+const bufferSize = 8
+
 func RequestFromReader(reader io.Reader) (*Request, error) {
-	// read request from io
-	request, err := io.ReadAll(reader)
+	// define buffer
+	buffer := make([]byte, bufferSize)
 
-	// if error, return error
-	if err != nil {
-		return nil, err
+	// define read index
+	readToIndex := 0
+
+	request := &Request{state: stateInitialized}
+
+	for request.state != stateDone {
+
+		// check buffer is full
+		if readToIndex == len(buffer) {
+			// create new buffer with 2x buffer size
+			copiedBuffer := make([]byte, 2*len(buffer))
+
+			// copy old buffer data to new buffer
+			copy(copiedBuffer, buffer)
+
+			// replace buffer with new buffer
+			buffer = copiedBuffer
+		}
+
+		// read io reader with buffer
+		noOfReadLength, readerErr := reader.Read(buffer[readToIndex:])
+
+		// if err
+		if readerErr != nil && readerErr != io.EOF {
+			// return err
+			return nil, readerErr
+		}
+
+		// increase index to
+		readToIndex += noOfReadLength
+
+		// parse the byte
+		noOfByteParsed, parsedErr := request.parse(buffer[:readToIndex])
+
+		// if err
+		if parsedErr != nil {
+			// return err
+			return nil, parsedErr
+		}
+
+		// move the leftover bytes to front
+		copy(buffer, buffer[noOfByteParsed:readToIndex])
+
+		// decrease the index
+		readToIndex -= noOfByteParsed
+
+		// if end of fun err from reader
+		if readerErr == io.EOF {
+
+			// if state is not done yet
+			if request.state != stateDone {
+
+				// return incomplete request error
+				return nil, errors.New("incomplete request")
+			}
+
+			break
+		}
+
 	}
 
-	// parse the request as a text
-	parsedRequestLine, _, err := parseRequestLine(string(request))
+	// return the request
+	return request, nil
 
-	if err != nil {
-		return nil, errors.New("request line failed")
+}
+
+// add parse method in request struct which accepts request as bytes
+func (request *Request) parse(data []byte) (int, error) {
+	// check the state
+	switch request.state {
+
+	// if initialized
+	case stateInitialized:
+		//  parse the request as a string
+		parsedRequestLine, noOfByte, err := parseRequestLine(string(data))
+
+		// if err, return err
+		if err != nil {
+			return 0, err
+		}
+
+		// if no data, return err
+		if noOfByte == 0 {
+			return 0, nil
+		}
+
+		// set request line in request struct
+		request.RequestLine = *parsedRequestLine
+
+		// set request state to done
+		request.state = stateDone
+
+		// return no of byte
+		return noOfByte, nil
+
+	// if done
+	case stateDone:
+		return 0, errors.New("request has been parsed")
+
+	// if other
+	default:
+		return 0, errors.New("invalid request state")
+
 	}
-
-	if parsedRequestLine == nil {
-		return nil, errors.New("incomplete request line")
-	}
-
-	return &Request{
-		RequestLine: *parsedRequestLine,
-	}, nil
-
 }
 
 func parseRequestLine(data string) (*RequestLine, int, error) {
@@ -94,11 +188,14 @@ func parseRequestLine(data string) (*RequestLine, int, error) {
 		return nil, 0, errors.New("invalid version")
 	}
 
+	// get the read byte (no of character in requestLine + \r\n)
+	noOfByteRead := idx + 2
+
 	// return request struct, no of byte and err
 	return &RequestLine{
 		HttpVersion:   httpVersion[1],
 		RequestTarget: target,
 		Method:        method,
-	}, idx + 2, nil
+	}, noOfByteRead, nil
 
 }
