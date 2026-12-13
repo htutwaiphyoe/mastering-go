@@ -393,3 +393,47 @@ Tests (`testify`):
 ```bash
 go test ./internal/request/
 ```
+
+### Step 12 - Parsing a stream (in progress)
+
+TCP -> data in order, but **not complete** -> may get `GE`, then `T /coffee HT`, then `TP/1.1\r\n`
+
+-> parser must say "not done yet, give me more" instead of failing
+
+Same idea as `part` in `getLinesChannel`, but split into 2 jobs:
+
+| Job | Where |
+|-----|-------|
+| read chunks, keep unfinished bytes, drop used bytes | `RequestFromReader` |
+| "is there a full line yet?" -> parse it, say how many bytes used | `parseRequestLine` |
+
+Plan:
+
+1. ✅ `parseRequestLine(data string) (*RequestLine, int, error)` -> returns bytes consumed
+2. ⬜ `state` field in `Request` + `iota` constants (initialized, done)
+3. ⬜ `func (r *Request) parse(data []byte) (int, error)` -> `switch` on state
+4. ⬜ `RequestFromReader` -> read loop with a buffer, no more `io.ReadAll`
+
+#### 12.1 - `parseRequestLine` returns bytes consumed
+
+- `idx := strings.Index(data, "\r\n")` -> position of CRLF, `-1` if not found
+  - not found -> `return nil, 0, nil` -> **not an error**, just need more data
+  - found -> parse only `data[:idx]`, return `idx + 2` (line + `\r\n`)
+- `strings.ContainsAny(s, "\r\n")` is wrong here -> means `\r` **or** `\n`, and gives no position
+- caller must handle "no error but `nil`" -> no `\r\n` at all -> `"incomplete request line"`
+- check `err` **before** `nil` -> on error the result is also `nil`, wrong order hides the real error
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| `assignment mismatch: 2 variables but parseRequestLine returns 3 values` | new return value | `line, _, err := ...` |
+| panic: nil pointer on empty request | `nil, 0, nil` -> `*nil` | `if parsedRequestLine == nil` -> error |
+| every good request -> `incomplete request line` | `HasPrefix(target, "/")` rejects `/coffee` + `nil` check before `err` hid it | `!HasPrefix`, check `err` first |
+| removed empty method / target checks -> tests fail | loop over `""` runs 0 times | keep `== ""` checks (tests prove it) |
+
+Chunk tests (`TestRequestChunkParse`):
+
+- `chunkReader` -> fake reader that returns `numBytesPerRead` bytes per `Read` -> simulates network chunks
+- test sizes from 1 to the whole request
+- still pass with `io.ReadAll` (it collects all chunks first) -> real check comes in step 4
