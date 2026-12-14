@@ -354,7 +354,8 @@ Steps:
 - `io.ReadAll(reader)` -> slurp everything into memory (fine for now)
 - `strings.Split(string(data), "\r\n")` -> HTTP newline is CRLF, first piece = request-line
 - `strings.Split(line, " ")` -> must be exactly 3 parts (`!= 3`, not `> 3`)
-- method -> capital letters only
+- method -> not empty, every char in `'A'..'Z'` (`r < 'A' || r > 'Z'` -> error)
+- target -> not empty
 - version -> split `HTTP/1.1` on `/` -> 2 pieces, `HTTP` and `1.1` -> store `"1.1"`
 - return `&Request{RequestLine: *requestLine}, nil`
 
@@ -367,6 +368,10 @@ Bugs I hit:
 | panic on `GET /coffee` | checked `> 3` parts, `parts[2]` out of range | `len(parts) != 3` |
 | panic: nil pointer dereference | ignored `err`, then `*nil` | `if err != nil { return nil, err }` before using the result |
 | `HTTP/2.0` and `FOO/1.1` accepted | `a != x && b != y` -> rejects only if **both** wrong | `\|\|` -> reject if **either** is wrong |
+| `OPTIONS`, `HEAD` rejected | fixed list `GET, POST, PUT, PATCH, DELETE` | check characters, not a list |
+| `G3T`, `GET!`, `/COFFEE` accepted | `unicode.IsLower` -> "not lowercase" != "capital letter" | check for capitals instead |
+| `GÉT` accepted | `unicode.IsUpper` accepts non-ASCII capitals | `r < 'A' \|\| r > 'Z'` (ASCII only) |
+| `" / HTTP/1.1"` accepted, method `""` | loop over `""` runs 0 times -> nothing rejected | `if method == ""` (same for target) |
 
 Go notes:
 
@@ -381,6 +386,9 @@ Tests (`testify`):
 - `assert.X` -> records failure, keeps going
 - input via `strings.NewReader("GET / HTTP/1.1\r\n...")` -> `io.Reader` from a string
 - cases: good GET, GET with path, POST with path, wrong number of parts, method out of order, bad version
+- edge cases: lowercase / digit / symbol / non-ASCII method, empty method, empty target, too many / too few parts, version without `/`, wrong protocol name, double space, empty request, query string, `OPTIONS`, `HEAD`
+- `'A'` (single quotes) = rune, compared by number (`A` = 65, `Z` = 90)
+- `:=` twice for the same vars in one func -> `no new variables on left side of :=` -> use `=`
 
 ```bash
 go test ./internal/request/

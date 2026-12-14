@@ -455,8 +455,8 @@ CRLF
 
 Answer the question(s).
 
+## Parsing the Request Line
 
-Parsing the Request Line
 Now it's time for the best part of any project, the string parsing! By building on top of TCP, we already have code that handles plain-text data, now we just need to take that plain text and turn it into structured data, ensuring that it follows the HTTP protocol.
 
 For example, given:
@@ -584,3 +584,4 @@ When you're done with each lesson, look at the tests in the solution files to se
 Don't worry about connecting the request package to any application (cmd) code yet - let's just get our tests passing first.
 
 Run and submit the CLI tests.
+

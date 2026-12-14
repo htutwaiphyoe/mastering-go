@@ -1,12 +1,35 @@
 package request
 
 import (
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type chunkReader struct {
+	data            string
+	numBytesPerRead int
+	pos             int
+}
+
+// Read reads up to len(p) or numBytesPerRead bytes from the string per call
+// its useful for simulating reading a variable number of bytes per chunk from a network connection
+func (cr *chunkReader) Read(p []byte) (n int, err error) {
+	if cr.pos >= len(cr.data) {
+		return 0, io.EOF
+	}
+	endIndex := cr.pos + cr.numBytesPerRead
+	if endIndex > len(cr.data) {
+		endIndex = len(cr.data)
+	}
+	n = copy(p, cr.data[cr.pos:endIndex])
+	cr.pos += n
+
+	return n, nil
+}
 
 func TestRequestLineParse(t *testing.T) {
 	// Test: Good GET Request line
@@ -28,4 +51,82 @@ func TestRequestLineParse(t *testing.T) {
 	// Test: Invalid number of parts in request line
 	_, err = RequestFromReader(strings.NewReader("/coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\n\r\n"))
 	require.Error(t, err)
+
+	// Test: Good POST Request with path
+	r, err = RequestFromReader(strings.NewReader("POST /coffee HTTP/1.1\r\nHost: localhost:42069\r\nUser-Agent: curl/7.81.0\r\nAccept: */*\r\nContent-Type: application/json\r\nContent-Length: 22\r\n\r\n{\"flavor\":\"dark mode\"}"))
+	require.NoError(t, err)
+	require.NotNil(t, r)
+	assert.Equal(t, "POST", r.RequestLine.Method)
+	assert.Equal(t, "/coffee", r.RequestLine.RequestTarget)
+	assert.Equal(t, "1.1", r.RequestLine.HttpVersion)
+
+	// Test: Invalid method (out of order) Request line
+	_, err = RequestFromReader(strings.NewReader("/coffee GET HTTP/1.1\r\nHost: localhost:42069\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Invalid version in Request line
+	_, err = RequestFromReader(strings.NewReader("GET /coffee HTTP/2.0\r\nHost: localhost:42069\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Lowercase method
+	_, err = RequestFromReader(strings.NewReader("get / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Too many parts
+	_, err = RequestFromReader(strings.NewReader("GET /coffee extra HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Too few parts
+	_, err = RequestFromReader(strings.NewReader("GET /coffee\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Version without slash
+	_, err = RequestFromReader(strings.NewReader("GET / HTTP1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Wrong protocol name
+	_, err = RequestFromReader(strings.NewReader("GET / FOO/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Double space between parts
+	_, err = RequestFromReader(strings.NewReader("GET  / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Empty request
+	_, err = RequestFromReader(strings.NewReader(""))
+	require.Error(t, err)
+
+	// Test: Query string in target
+
+	r, err = RequestFromReader(strings.NewReader("GET /coffee?size=large HTTP/1.1\r\n\r\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "/coffee?size=large", r.RequestLine.RequestTarget)
+
+	r, err = RequestFromReader(strings.NewReader("HEAD / HTTP/1.1\r\n\r\n"))
+	require.NoError(t, err)
+
+	// Test: Empty method
+	_, err = RequestFromReader(strings.NewReader(" / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Empty target
+	_, err = RequestFromReader(strings.NewReader("GET  HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Digit in method
+	_, err = RequestFromReader(strings.NewReader("G3T / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Symbol in method
+	_, err = RequestFromReader(strings.NewReader("GET! / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Non-ASCII capital in method
+	_, err = RequestFromReader(strings.NewReader("GÉT / HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
+	// Test: Uppercase target in method position (out of order)
+	_, err = RequestFromReader(strings.NewReader("/COFFEE GET HTTP/1.1\r\n\r\n"))
+	require.Error(t, err)
+
 }

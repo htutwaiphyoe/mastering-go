@@ -3,7 +3,6 @@ package request
 import (
 	"errors"
 	"io"
-	"slices"
 	"strings"
 )
 
@@ -17,8 +16,6 @@ type RequestLine struct {
 	Method        string
 }
 
-var METHODS = []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
-
 func parseRequestLine(requestLine string) (*RequestLine, error) {
 	requestParts := strings.Split(requestLine, " ")
 
@@ -28,11 +25,21 @@ func parseRequestLine(requestLine string) (*RequestLine, error) {
 
 	method := requestParts[0]
 
-	if !slices.Contains(METHODS, method) {
+	if method == "" {
 		return nil, errors.New("Invalid method")
 	}
 
+	for _, r := range method {
+		if r < 'A' || r > 'Z' {
+			return nil, errors.New("Invalid method")
+		}
+	}
+
 	target := requestParts[1]
+
+	if target == "" {
+		return nil, errors.New("Invalid target")
+	}
 
 	httpVersion := strings.Split(requestParts[2], "/")
 
