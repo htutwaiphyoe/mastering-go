@@ -306,3 +306,82 @@ CRLF
 | message-body | empty | `{"flavor":"dark mode"}` |
 
 - same 4 parts for every request and response, only the contents change
+
+## Chapter 4 - Requests
+
+Goal -> turn raw HTTP text into a Go struct
+
+```go
+type Request struct {
+	RequestLine RequestLine
+	Headers     map[string]string // later
+	Body        []byte            // later
+}
+```
+
+### Step 11 - Parse the request-line (`internal/request`)
+
+Request-line = start-line of a **request** (response has a status-line)
+
+```text
+HTTP-version  = HTTP-name "/" DIGIT "." DIGIT
+HTTP-name     = %s"HTTP"
+request-line  = method SP request-target SP HTTP-version
+```
+
+- `SP` = one space -> always **3 parts**: `GET /coffee HTTP/1.1`
+
+Package layout:
+
+- `internal/request/request.go` + `request_test.go`
+- `internal/` -> only this module can import it
+- package `request`, no `func main()` (that lives in `cmd/`)
+- exported = capital first letter (`Request`, `RequestFromReader`), private = lowercase (`parseRequestLine`)
+
+```go
+type RequestLine struct {
+	HttpVersion   string
+	RequestTarget string
+	Method        string
+}
+
+func RequestFromReader(reader io.Reader) (*Request, error)
+func parseRequestLine(line string) (*RequestLine, error)
+```
+
+Steps:
+
+- `io.ReadAll(reader)` -> slurp everything into memory (fine for now)
+- `strings.Split(string(data), "\r\n")` -> HTTP newline is CRLF, first piece = request-line
+- `strings.Split(line, " ")` -> must be exactly 3 parts (`!= 3`, not `> 3`)
+- method -> capital letters only
+- version -> split `HTTP/1.1` on `/` -> 2 pieces, `HTTP` and `1.1` -> store `"1.1"`
+- return `&Request{RequestLine: *requestLine}, nil`
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| `syntax error: non-declaration statement outside function body` | package-level var without `var` | `var methods = ...` |
+| `not enough return values` | returned `RequestLine` for `(*RequestLine, error)` | `return &RequestLine{...}, nil` |
+| panic on `GET /coffee` | checked `> 3` parts, `parts[2]` out of range | `len(parts) != 3` |
+| panic: nil pointer dereference | ignored `err`, then `*nil` | `if err != nil { return nil, err }` before using the result |
+| `HTTP/2.0` and `FOO/1.1` accepted | `a != x && b != y` -> rejects only if **both** wrong | `\|\|` -> reject if **either** is wrong |
+
+Go notes:
+
+- never name a variable `error` -> hides the built-in `error` type, use `err`
+- always check `err` before using the other return value (it may be `nil`)
+- return the real `err` (or wrap: `fmt.Errorf("parse: %w", err)`), don't replace it -> keeps the reason
+- `&T{}` = pointer to a new struct, `*p` = the value a pointer points to
+
+Tests (`testify`):
+
+- `require.X` -> stops the test on failure (use before touching `r`)
+- `assert.X` -> records failure, keeps going
+- input via `strings.NewReader("GET / HTTP/1.1\r\n...")` -> `io.Reader` from a string
+- cases: good GET, GET with path, POST with path, wrong number of parts, method out of order, bad version
+
+```bash
+go test ./internal/request/
+```
