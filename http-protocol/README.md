@@ -245,3 +245,64 @@ RFC = "Request for Comments" -> the official spec documents
 - 9110 + 9112 -> better split of information
 - 9112 -> short and to the point, but assumes you know 9110
 - read order -> 9112 for format, look up 9110 when a word is unclear
+
+### Step 9 - HTTP POST
+
+Run:
+
+```bash
+# terminal 1 - listener, save the raw request
+go run ./cmd/tcplistener | tee /tmp/rawpost.http
+
+# terminal 2 - POST with a JSON body
+curl -X POST -H "Content-Type: application/json" -d '{"flavor":"dark mode"}' http://localhost:42069/coffee
+```
+
+- `-X POST` -> method, `-H` -> add a header, `-d` -> body
+- curl hangs -> listener shows request line + headers, but **no body yet**
+  - body has no `\n` at the end -> stays in `part` in `getLinesChannel`
+  - only sent at `io.EOF` -> when curl closes the connection
+- order matters:
+  1. `Ctrl+C` curl first -> listener prints body + `Connection closed`
+  2. then `Ctrl+C` listener
+  - listener killed first -> body lost (my first try)
+
+What I got (`cat -e`):
+
+```text
+Connection accepted$
+POST /coffee HTTP/1.1^M$
+Host: localhost:42069^M$
+User-Agent: curl/8.7.1^M$
+Accept: */*^M$
+Content-Type: application/json^M$
+Content-Length: 22^M$
+^M$
+{"flavor":"dark mode"}$
+Connection closed$
+```
+
+- new headers vs GET:
+  - `Content-Type: application/json` -> what the body is
+  - `Content-Length: 22` -> body size in bytes (`{"flavor":"dark mode"}` = 22)
+- body has **no** CRLF at the end -> the server knows where it ends from `Content-Length`, not from a newline
+
+### Step 10 - cURL (4 parts of every HTTP message)
+
+curl -> command line tool for making HTTP requests
+
+```text
+start-line CRLF
+*( field-line CRLF )
+CRLF
+[ message-body ]
+```
+
+| Part | GET | POST |
+|------|-----|------|
+| start-line | `GET /coffee HTTP/1.1` | `POST /coffee HTTP/1.1` |
+| field-lines (headers) | 3 | 5 (+ `Content-Type`, `Content-Length`) |
+| CRLF | empty line | empty line |
+| message-body | empty | `{"flavor":"dark mode"}` |
+
+- same 4 parts for every request and response, only the contents change
