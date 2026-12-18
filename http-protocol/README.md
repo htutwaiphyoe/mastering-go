@@ -228,3 +228,20 @@ Connection closed$
 [RFC 9110 - HTTP Semantics](https://www.rfc-editor.org/info/rfc9110/)
 
 [RFC 9112 - Message Format](https://datatracker.ietf.org/doc/html/rfc9112#name-message-format)
+
+### Step 8 - The RFCs
+
+We build **HTTP/1.1** (not HTTP/2 or HTTP/3)
+
+RFC = "Request for Comments" -> the official spec documents
+
+| RFC | What | Status |
+|-----|------|--------|
+| [RFC 2616](https://datatracker.ietf.org/doc/html/rfc2616) | original HTTP/1.1 | deprecated by 7231 |
+| [RFC 7231](https://datatracker.ietf.org/doc/html/rfc7231) | widely referenced, verbose | obsoleted by 9110 |
+| [RFC 9110](https://datatracker.ietf.org/doc/html/rfc9110) | HTTP **semantics** (what methods, status codes, headers mean) | current, used in course |
+| [RFC 9112](https://datatracker.ietf.org/doc/html/rfc9112) | HTTP/1.1 **message format** (how the bytes look) | current, used in course |
+
+- 9110 + 9112 -> better split of information
+- 9112 -> short and to the point, but assumes you know 9110
+- read order -> 9112 for format, look up 9110 when a word is unclear
