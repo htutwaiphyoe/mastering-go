@@ -164,3 +164,67 @@ TCP vs UDP:
 | used for | HTTP/1.1, HTTP/2 | video, games, DNS, HTTP/3 (QUIC) |
 
 -> HTTP/1.1 runs on TCP because a web page must arrive complete and in order
+
+## Chapter 3 - TCP to HTTP
+
+HTTP/1.1 -> text based protocol over TCP
+
+- plain text is binary -> HTTP is just bytes on a TCP stream
+- message too big for one packet -> TCP splits it, puts it back **in order** and **complete**
+
+### Step 7 - HTTP-message format
+
+From RFC 9112 Section 2.1:
+
+```text
+start-line CRLF
+*( field-line CRLF )
+CRLF
+[ message-body ]
+```
+
+- CRLF = `\r\n` (carriage return + line feed) -> HTTP (and Windows) newline
+- memory trick -> `\r\n` = "Registered Nurse"
+
+| Part | Example | Meaning |
+|------|---------|---------|
+| `start-line CRLF` | `GET /coffee HTTP/1.1` | request line (request) or status line (response) |
+| `*( field-line CRLF )` | `Host: localhost:42069` | 0 or more headers, key-value pairs |
+| `CRLF` | (empty line) | end of headers |
+| `[ message-body ]` | `{"name": "TheHTTPagen"}` | body, optional |
+
+- requests and responses use the same format, different contents
+
+Run:
+
+```bash
+# terminal 1 - listener, save the raw request
+go run ./cmd/tcplistener | tee /tmp/rawget.http
+
+# terminal 2 - real HTTP request
+curl http://localhost:42069/coffee
+```
+
+- `curl` hangs -> tcplistener only reads, never sends a response
+- kill both -> `/tmp/rawget.http` = raw HTTP request from curl
+
+What I got (`cat -e` shows `\r` as `^M`, `\n` as `$`):
+
+```text
+Connection accepted$
+GET /coffee HTTP/1.1^M$
+Host: localhost:42069^M$
+User-Agent: curl/8.7.1^M$
+Accept: */*^M$
+^M$
+Connection closed$
+```
+
+- line 1 -> start-line (method, path, version)
+- next 3 -> headers
+- `^M$` alone -> the empty CRLF line = end of headers, no body (GET)
+- my `getLinesChannel` splits on `\n` only -> every line still ends with `\r`
+
+[RFC 9110 - HTTP Semantics](https://www.rfc-editor.org/info/rfc9110/)
+
+[RFC 9112 - Message Format](https://datatracker.ietf.org/doc/html/rfc9112#name-message-format)
