@@ -124,3 +124,43 @@ Run from the module root (where `go.mod` is):
 ```bash
 go run ./cmd/tcplistener | tee /tmp/tcp.txt
 ```
+
+### Step 6 - UDP sender (`cmd/udpsender`)
+
+UDP -> no connection, no guarantees, just fire packets at an address
+
+- `net.ResolveUDPAddr("udp", "localhost:42069")` -> `*net.UDPAddr`
+  - sender needs a host to send **to** -> `localhost:42069`, not `:42069`
+- `net.DialUDP("udp", nil, address)` -> `*net.UDPConn`
+  - `nil` = let Go pick my local address
+  - "dial" does not connect anything, it only remembers where to send
+- `defer connection.Close()`
+- `bufio.NewReader(os.Stdin)` -> read what I type
+- infinite `for` loop:
+  - print a prompt `> ` (`fmt.Print`, no newline -> `> hello` on one line)
+  - `reader.ReadString('\n')` -> one line, **includes** the `\n`
+  - `connection.Write([]byte(str))` -> send it
+  - `Ctrl+D` -> `io.EOF` from `ReadString` -> normal way to quit
+- `Write` returns `(n, err)` -> skip the count with `_`, but still check `err`
+
+Run:
+
+```bash
+# terminal 1 - UDP listener (-u = UDP, tcplistener won't work, it's TCP)
+nc -u -l 42069
+
+# terminal 2 - sender
+go run ./cmd/udpsender
+```
+
+TCP vs UDP:
+
+| | TCP | UDP |
+|---|-----|-----|
+| connection | yes (`Accept`, closed) | no |
+| delivery | guaranteed, in order | maybe, any order |
+| nobody listening | error | silently lost, no error |
+| speed | slower (handshake, acks) | faster |
+| used for | HTTP/1.1, HTTP/2 | video, games, DNS, HTTP/3 (QUIC) |
+
+-> HTTP/1.1 runs on TCP because a web page must arrive complete and in order
