@@ -1,0 +1,326 @@
+# HTTP Protocol
+
+## Welcome to "Learn the HTTP Protocol"
+
+Or, as I like to call it, HTTP from TCP.
+
+In this course, we'll build our own HTTP 1.1 server from scratch in Go.
+
+Click to hide video
+
+for Windows Users
+Prerequisites
+Understanding of the Go programming language. If you're fuzzy on that, have we got a course for you.
+
+What binary is, which is covered in our Learn Python for Beginners course.
+
+Understanding of how to use HTTP, because in this course we want to build it. We have an HTTP Clients course and an HTTP Servers course that can help with that.
+
+Learning Goals
+Understand the big ideas of HTTP, and implement the HTTP/1.1 protocol. (Look, the RFC is long, but the main points are fairly straightforward). You'll understand from a high level what happens when you fetch("google.com").
+
+To feel like a wizard, building the protocol of the internet from scratch.
+
+To gain more challenging programming practice, and a deeper understanding of how web applications work.
+
+To have a good time.
+
+Story Time
+I still remember sitting in class, fall of 2007, as I watched my first data structure coded in Java. The magic I felt seeing a class reference itself...
+
+class Node<T> {
+    public Node prev;
+    public Node next;
+    public T data;
+    ...
+}
+
+In that moment, I knew I was a computer scientist through and through. This feeling reached a pinnacle when I had to create a video transfer protocol for a government robot.
+
+Packet ordering? Nope.
+
+Reliable transport? Ackshually yes. (pikachu shocked face)
+
+Corrupt Data? Regularly.
+
+But did I create it? You're darn tootin'.
+
+I felt empowered. And the best part? It was all in C.
+
+Were there security issues? Yep. Memory leaks? Probably. I wouldn't know. Did it successfully transfer video while the other teams struggled to get basic hardware components to even work? Yes. I felt like a wizard. And I want you to feel like a wizard too.
+
+Welcome to TCP to HTTP.
+
+Boot.dev CLI
+Throughout this course, you'll be using the Boot.dev CLI to run our tests (which are just CLI commands) against your local environment. Install it now if you don't already have it. All the instructions and troubleshooting info are on the GitHub page.
+
+Make sure the Boot.dev CLI install worked:
+
+bootdev --version
+
+Once the bootdev command is working, log in and follow the instructions:
+
+bootdev login
+
+Assignment
+Once you have the CLI installed and you're logged in, copy and paste the run command from the right into your terminal and execute it. If it's doing what you'd expect (printing bootdev cli is ready!), then use the submit command.
+
+## TheStartup™
+
+Welcome to TheStartup™! There are few days in your life more magical than your first day at TheStartup™, my best days (in order) have been:
+
+My first day at TheStartup™
+
+My wedding day / The birth of my first child
+
+Here at TheStartup™, your first task is to build an HTTP server from scratch. A multi-billion dollar exit hangs in the balance.
+
+TheChallenge™
+But before you begin, TheStartup™ has to finalize your hiring first. We screen all our newbies by asking them to build a much simpler protocol first. We'll start with reading text from a file and printing it to the console.
+
+Assignment
+Create a new project directory for this course, I called mine httpfromtcp.
+
+Download TheStartup™'s hiring questions as messages.txt by running this command from the project root:
+
+curl -L "https://storage.googleapis.com/qvault-webapp-dynamic-assets/course_assets/thestartup-hiring-questions.txt" -o messages.txt
+
+Initialize a new Go module for your project: go mod init MODULE_NAME
+
+Create a new main.go file at the root. For now, it should simply print:
+
+I hope I get the job!
+
+Run and submit the CLI tests.
+
+## 8 Bytes
+
+This first challenge is all about testing our new hires' ability to read and write data to and from data streams.
+
+You'd be surprised what some React Andy's can't do...
+
+Assignment
+Remove the printing of "I hope I get the job!".
+
+Instead, your program will now read messages.txt 8 bytes at a time and print that data back to stdout in 8 byte chunks. Here's some pseudocode:
+
+os.Open messages.txt for reading.
+
+While there is still data in the file:
+
+Read 8 bytes from the file into a slice of bytes.
+
+Print the 8 bytes as text to stdout in this format: read: %s\n
+
+When you finally get an io.EOF error, exit the program.
+
+Run and submit the CLI tests.
+
+## Newlines
+
+Reading 8 bytes at a time is a good start, but 8 byte chunks aren't how people tend to communicate... you probably noticed that it was hard to read the individual messages through your program.
+
+Trust me, this all leads up to HTTP. I promise.
+
+Assignment
+Let's update our code to continue to read 8 bytes at a time, but now let's format the output line by line. It should now print the data in the same format:
+
+read: %s\n
+
+But now %s represents an entire line of the input file. We're decoupling how we present and parse (full lines) the data from how we read it (8 bytes at a time).
+
+Here's what I did:
+
+Create a string variable to hold the contents of the "current line" of the file. It needs to persist between reads (loop iterations).
+
+After reading 8 bytes, split the data on newlines (\n) to create a slice of strings - let's call these split sections "parts". There will typically only be one or two "parts" because we're only reading 8 bytes at a time.
+
+For each part except the last one, print a line to the console in this format:
+
+read: LINE
+
+Where LINE is the "current line" we've aggregated so far plus the current "part". Then reset the "current line" variable to an empty string. Note that if we only have one "part", we don't need to print, as we have not reached a new line yet.
+
+Add the last "part" to the "current line" variable. Repeat until you reach the end of the file.
+
+Once you're done reading the file, if there's anything left in the "current line" variable, print it in the same read: LINE format.
+
+Run and submit the CLI tests.
+
+## Channel Refactor
+
+If you wrote your code like mine, there's a good chance that you've got a little state machine going on directly inside your main function.
+
+Let's refactor our code so that we have a nice reusable function that reads lines from a TCP connection.
+
+Assignment
+Create a new function with this signature:
+
+func getLinesChannel(f io.ReadCloser) <-chan string
+
+It should contain all the logic you've already written that keeps track of the current line's contents, reads 8 bytes at a time, etc. The differences are that now:
+
+It creates a channel of strings
+
+It does the reading loop inside a goroutine
+
+It does not prefix the lines with "read: " or add a newline character at the end. Instead, it sends one line at a time to the channel.
+
+The goroutine exits when it reaches the end of the file, and the channel is closed.
+
+The function returns the channel for immediate use by the caller
+
+The function closes the file when it's done reading (don't close it when the channel is returned, that's too early!)
+
+Update your code to use this new function:
+
+os.File implements io.ReadCloser, so you can pass your file directly to your new function.
+
+Range over the returned channel, and print each line in the same format as before, prefixed with "read: " and followed by a newline.
+
+Your code should behave the same way as before, but now the logic for reading lines is encapsulated in a reusable function.
+
+Run and submit the CLI tests.
+
+## TCP
+
+Transmission Control Protocol (TCP) is a primary communication protocol of the internet, though that is changing with HTTP3 (which is not built on TCP) gaining adoption.
+
+TCP is great because it allows ordered data to be safely sent across the internet. For example, let's say we want to send the message "i am live":
+
+text	binary
+i	01101001
+a	01100001
+m	01101101
+l	01101100
+i	01101001
+v	01110110
+e	01100101
+When data is sent over a network, it is sent in packets. Each message is split into packets, the packets are sent, they arrive (potentially) out of order, and they are reassembled on the other side. And without a protocol like TCP, you can't guarantee that the order is correct...
+
+You might end up with "i am evil" instead of "i am live"! TCP solves this problem.
+
+Assignment
+We're building our own HTTP, not our own TCP. We'll use the Go standard library's TCP implementation. Luckily Go doesn't have a built-in HTTP package or TheStartup™ would be out of business... /s
+
+Instead of reading lines from a file, our program will now read lines from a TCP connection.
+
+Remove all logic that reads from a file. Instead, use net.Listen to set up a TCP listener on port :42069.
+
+Don't forget to .Close() the listener when the program exits.
+
+With the listener created, start an infinite loop that:
+
+Starts by waiting to .Accept a connection.
+
+Prints a message to the console that a connection has been accepted.
+
+Uses our getLinesChannel function to read lines from the connection.
+
+Prints each line to the console with no additional formatting (aside from a terminating newline).
+
+Prints a message to the console that the connection has been closed when the channel is closed.
+
+You can terminate the program by pressing Ctrl+C.
+
+Run the server again and tee the output (copies the stdout) to a new temporary file called tcp.txt.
+
+When printing lines to the console, use fmt.Println() rather than log.Println(). The log package writes to stderr by default, which won't be captured by the tee command used in testing.
+
+go run . | tee /tmp/tcp.txt
+
+Run and submit the CLI tests while the server is running.
+
+For linux users, the tests expect openbsd-netcat, not gnu-netcat.
+
+We haven't shipped a way to customize the port on these CLI shell-command lesson types... admittedly, Prime is probably the only person that might have conflicts on port 42069, so it should be fine.
+
+## TCP vs. UDP
+
+User Datagram Protocol (UDP) is often compared to TCP, as they are both transport layer protocols. Here are the high-level differences between the two:
+
+TCP	UDP
+Connection	Yes	No
+Handshake	Yes	No
+In Order	Yes	No
+Blazingly Fast	No	Yes
+TCP establishes a connection between sender and receiver with a handshake, and ensures that all the data is sent in order. UDP yeets the data to the receiver and hopes they can make sense of it.
+
+There are a lot of good TCP/UDP memes...
+
+Two-photo meme: under TCP, a woman calmly drinks from a water bottle; under UDP, water is poured straight onto a man's face.
+
+Two-panel meme: under TCP, a woman labeled Sender carefully hands a baby labeled Data to a man labeled Receiver; under UDP, a cartoon woman labeled Sender flings the Data baby into the air with no receiver.
+
+Assignment
+Move your main.go file into a cmd/tcplistener directory. We're going to have a few different programs in this course, so we need to keep things organized.
+
+Run your TCP listener, this time you'll probably want to use go run ./cmd/tcplistener
+
+In a separate terminal run nc -v localhost 42069. You should see a "connection accepted" message.
+
+Kill both programs with Ctrl+C.
+
+Run nc -v localhost 42069 again, this time with your server turned off. You should see a "connection refused" message.
+
+That's because TCP requires a connection to be established before data can be sent! UDP has no such requirement.
+
+Run your program again and redirect the output to a temporary file:
+
+go run ./cmd/tcplistener | tee /tmp/tcplistener.txt
+
+Run and submit the CLI tests.
+
+## UDP Sender
+
+So we've seen that a TCP sender (in our case nc, or netcat) requires a connection to be established before data can be sent. Let's build our own UDP sender to see how it differs.
+
+Assignment
+Create a new program that yeets UDP packets at a server. We want to fully understand the difference between TCP and UDP.
+
+Create a new main.go in a new cmd/udpsender directory that can be run with go run ./cmd/udpsender
+
+The program should start by using net.ResolveUDPAddr with the "udp" network to resolve the address localhost:42069
+
+Use net.DialUDP to prepare a UDP connection, and defer the closing of the connection.
+
+Create a new bufio.Reader that reads from os.Stdin
+
+Start an infinite loop that:
+
+Prints a > character to the console (to indicate that the program is ready for user input)
+
+Reads a line from the bufio.Reader using reader.ReadString, and log any errors
+
+Writes the line to the UDP connection using conn.Write, and log any errors
+
+In a separate terminal, run nc -u -l 42069 to listen for UDP packets and log them to the console.
+
+On some systems you may need to add the -k flag to keep the listener running after the first packet is received: nc -u -l -k 42069
+
+Use go run ./cmd/udpsender to run your program. Type in some messages and hit Enter. You should see the messages appear in the netcat terminal.
+
+Turn off the netcat listener by hitting Ctrl+C in the terminal.
+
+Restart your program, and try to send a message. You should not see any errors, because UDP doesn't care if the receiver is listening or not!
+
+However, your OS might yeet you like UDP yeets packets.
+
+## Files vs. Network
+
+Files and network connections behave very similarly - that's why we started by simply reading and writing to files, then updated our code to be a bit more abstract (the getLinesChannel function) so that it can handle both. From the perspective of your code, files and network connections are both just streams of bytes that you can read from and write to.
+
+All of a sudden, Go's io.Reader (and the very similar io.ReadCloser) and io.Writer interfaces make a lot more sense, right? They're designed to work with any type of stream, whether it's a file, a network connection, or something else entirely.
+
+Pull vs. Push
+When you read from a file, you're in control of the reading process. You decide:
+
+When to read
+
+How much to read
+
+When to stop reading.
+
+You pull data from the file.
+
+When you read from a network connection, the data is pushed to you by the remote server. You don't have control over when the data arrives, how much arrives, or when it stops arriving. Your code has to be ready to receive it when it comes.
