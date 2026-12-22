@@ -912,3 +912,60 @@ Body:
 - curl `-d` adds `Content-Length` by itself -> parser knows where the body ends
 - body printed even though the connection stays open -> Content-Length says done, no need to wait for EOF
 - no `-d` (plain GET) -> no Content-Length -> empty body
+
+### Step 22 - Server (`internal/server`, `cmd/httpserver`)
+
+From tcplistener to a real HTTP server -> same hard-coded response for every request
+
+```go
+type Server struct {
+	listener net.Listener
+	closed   atomic.Bool
+}
+```
+
+- `Serve(port)` -> `net.Listen`, start `go s.listen()`, return right away
+- `listen()` -> endless `Accept` loop, `go s.handle(conn)` per connection
+- Accept error after `Close` -> `closed.Load()` is true -> `return` (normal shutdown); other errors -> log + `continue`, never `log.Fatal`
+- `Close()` -> `closed.Store(true)` first, then close the listener
+- `atomic.Bool` -> `Close` (main goroutine) and `listen` (another goroutine) touch it at the same time
+- `handle` -> `defer conn.Close()` (tells the client the response is done, no hanging) + write the response
+
+```go
+response := "HTTP/1.1 200 OK\r\n" +
+	"Content-Type: text/plain\r\n" +
+	"Content-Length: 13\r\n" +
+	"\r\n" +
+	"Hello World!\n"
+```
+
+- `\r\n` for protocol lines, the body is plain data -> `"Hello World!\n"` = 13 bytes
+- `fmt.Fprint(conn, ...)` writes to the client, `fmt.Println` only prints on the server
+
+`main` keeps the program alive:
+
+```go
+sigChan := make(chan os.Signal, 1)
+signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+<-sigChan // sleeps until Ctrl+C / kill
+```
+
+- `main` returns -> whole program exits, all goroutines die -> without `<-sigChan` the server stops at once
+- `<-ch` waits until someone sends -> here the Go runtime sends the signal
+- buffer of 1 -> a signal is never dropped
+- `defer server.Close()` runs once, when `main` returns after Ctrl+C
+
+Run:
+
+```bash
+go run ./cmd/httpserver
+curl -v http://localhost:42069
+```
+
+```text
+< HTTP/1.1 200 OK
+< Content-Type: text/plain
+< Content-Length: 13
+<
+Hello World!
+```
