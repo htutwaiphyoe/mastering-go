@@ -1,0 +1,113 @@
+# Learn the HTTP Protocol in Go
+
+[Course](https://www.boot.dev/courses/learn-http-protocol-golang)
+
+Goal -> build our own HTTP/1.1 on top of Go's TCP (`net`), no `net/http`
+
+## Chapter 1 - HTTP Stream
+
+Big idea -> network data = **stream of bytes**, arrives in random-sized chunks, not neat lines
+
+Practice on a file first -> file is also a stream (`io.ReadCloser`)
+
+### Step 1 - Read a file in 8-byte chunks
+
+- `os.Open("./messages.txt")` -> `*os.File`
+- `buffer := make([]byte, 8)` -> read 8 bytes at a time (fake "packets")
+- `n, err := file.Read(buffer)` -> `n` = bytes actually read, use `buffer[:n]` (not whole buffer)
+- `err == io.EOF` -> end of file, stop the loop
+- other `err` -> real error -> `log.Fatal(err)`
+- `defer file.Close()`
+
+### Step 2 - Read lines from chunks
+
+Problem -> a chunk can end in the middle of a line, or hold many `\n`
+
+- keep the unfinished text in `part`
+- chunk has no `\n` -> `part = part + chunk`
+- chunk has `\n` -> `strings.Split(chunk, "\n")`
+  - every piece except the last = end of a line -> send `part + p`, then `part = ""`
+  - last piece = start of the next line -> `part = parts[len(parts)-1]`
+- at EOF -> send `part` only if not empty (file may not end with `\n`)
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| lines lost (`a\nb\nc\nd\n` -> only `a`, `b`) | only used `parts[0]` and `parts[1]` | loop over all pieces except the last |
+| `ab`, `abcd`, `abef` | added `part` to **every** piece | `part = ""` after the first send |
+| lines cut short | sent only `part`, dropped `p` | send `part + p` |
+| extra empty `read:` at the end | sent `part` at EOF even when `""` | `if part != ""` |
+
+Tip -> test with short lines (`hello\nab\ncd\nef\n`): many `\n` in one 8-byte chunk shows the bugs, long lines hide them
+
+### Step 3 - `getLinesChannel` (channels + goroutine)
+
+```go
+func getLinesChannel(file io.ReadCloser) <-chan string {
+	line := make(chan string)
+
+	go func() {
+		defer file.Close()
+		defer close(line)
+		// read loop from step 2, send with: line <- ...
+	}()
+
+	return line
+}
+```
+
+```go
+for line := range getLinesChannel(file) {
+	fmt.Printf("read: %s\n", line)
+}
+```
+
+- return type `<-chan string` -> receive-only channel for the caller
+- `line <- x` (send) on an unbuffered channel -> **waits** until someone receives
+- `for x := range ch` -> receives until the channel is **closed**
+
+Why `go func()`?
+
+- without it -> function sends before it returns -> `main` still waiting for the call -> nobody receives
+- -> `fatal error: all goroutines are asleep - deadlock!`
+- with it -> function returns the channel at once, goroutine sends in the background, `main` receives
+- `go getLinesChannel(file)` from `main` is wrong -> `go` throws the return value away
+
+Why `close(line)`?
+
+- `range` only stops when the channel is closed
+- no close -> `main` waits for a line that never comes -> deadlock
+- rule -> **the sender closes**, so `defer close(line)` lives inside the goroutine
+- `defer` outside the goroutine -> runs when the function returns -> closes too early
+
+## Chapter 2 - TCP
+
+We build HTTP, not TCP -> use Go's TCP (`net`)
+
+### Step 4 - Read lines from a TCP connection
+
+- remove all file logic (`os.Open`, `os` import)
+- `net.Listen("tcp", ":42069")` -> listener
+- `defer listener.Close()`
+- infinite `for` loop:
+  - `listener.Accept()` -> waits for a client -> `net.Conn`
+  - print `Connection accepted`
+  - `range getLinesChannel(connection)` -> `fmt.Println(line)` (no extra formatting)
+  - channel closed (client hung up -> `io.EOF`) -> print `Connection closed`
+- `net.Conn` is also an `io.ReadCloser` -> `getLinesChannel` works **unchanged**
+- `getLinesChannel` closes the connection (`defer file.Close()`)
+
+Run:
+
+```bash
+# terminal 1 - server, copy stdout to a file
+go run . | tee /tmp/tcp.txt
+
+# terminal 2 - client, type lines + Enter
+nc localhost 42069
+```
+
+- `Ctrl+C` in `nc` -> server prints `Connection closed`, then waits for the next client
+- `Ctrl+C` in server -> stop
+- one connection at a time -> a 2nd `nc` waits until the 1st disconnects (loop is busy in `range`)
