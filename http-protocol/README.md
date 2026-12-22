@@ -111,3 +111,16 @@ nc localhost 42069
 - `Ctrl+C` in `nc` -> server prints `Connection closed`, then waits for the next client
 - `Ctrl+C` in server -> stop
 - one connection at a time -> a 2nd `nc` waits until the 1st disconnects (loop is busy in `range`)
+
+### Step 5 - Move into `cmd/tcplistener`
+
+- `main.go` -> `cmd/tcplistener/main.go` (code unchanged)
+- Go convention -> each program (`package main`) gets its own folder under `cmd/`
+- room for more programs later, each in `cmd/<name>/`
+- folder name = binary name (`go build ./cmd/tcplistener` -> `tcplistener`)
+
+Run from the module root (where `go.mod` is):
+
+```bash
+go run ./cmd/tcplistener | tee /tmp/tcp.txt
+```
