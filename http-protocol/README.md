@@ -871,3 +871,44 @@ return len(data), nil
 - empty `Content-Length:` treated as no body (lenient; course rejects it with `!ok`)
 
 Tests (`TestBodyParse`): standard body, empty body (0 / no Content-Length), body shorter, no Content-Length but body exists, body longer, invalid Content-Length, `CONTENT-LENGTH` caps, every chunk size 1..len
+
+### Step 21 - Live body (`cmd/tcplistener`)
+
+Print the body from a real request
+
+```go
+fmt.Println("Body:")
+fmt.Println(string(req.Body))
+```
+
+Run:
+
+```bash
+go run ./cmd/tcplistener | tee /tmp/body.txt
+curl -X POST http://localhost:42069/coffee \
+-H 'Content-Type: application/json' \
+-d '{"type": "dark mode", "size": "medium"}'
+```
+
+Output:
+
+```text
+Accepted connection from [::1]:61309
+Request line:
+- Method: POST
+- Target: /coffee
+- Version: 1.1
+Headers:
+- host: localhost:42069
+- user-agent: curl/8.7.1
+- accept: */*
+- content-type: application/json
+- content-length: 39
+Body:
+{"type": "dark mode", "size": "medium"}
+```
+
+- `string(req.Body)` -> `[]byte` would print as numbers
+- curl `-d` adds `Content-Length` by itself -> parser knows where the body ends
+- body printed even though the connection stays open -> Content-Length says done, no need to wait for EOF
+- no `-d` (plain GET) -> no Content-Length -> empty body
