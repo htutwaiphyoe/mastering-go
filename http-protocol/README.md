@@ -823,3 +823,51 @@ Headers:
 - Go **shuffles map order** on purpose -> `range` over a map can print headers in a different order each run
 - stable order (optional): `for _, key := range slices.Sorted(maps.Keys(req.Headers))` (Go 1.23+)
 - connection still not closed -> curl hangs, `Ctrl+C` it
+
+### Step 20 - Parsing the body (`internal/request`)
+
+New state between headers and done
+
+```go
+const (
+	stateInitialized requestState = iota
+	stateParsingHeaders
+	stateParsingBody
+	stateDone
+)
+```
+
+- headers done -> `stateParsingBody` (not `stateDone`)
+- `Request` gets `Body []byte`, starts as `make([]byte, 0)`
+- `headers.Get(key)` -> lowercases the key, returns `(value, ok)`
+
+Body case:
+
+```go
+contentLengthValue, _ := request.Headers.Get("Content-Length")
+if contentLengthValue == "" { // no body
+	request.state = stateDone
+	return 0, nil
+}
+contentLength, convErr := strconv.Atoi(contentLengthValue)
+if convErr != nil {
+	return 0, fmt.Errorf("Content-Length is not a number %q", contentLengthValue)
+}
+request.Body = append(request.Body, data...)
+if len(request.Body) > contentLength {
+	return 0, fmt.Errorf("body is longer than Content-Length %q", request.Body)
+}
+if len(request.Body) == contentLength {
+	request.state = stateDone
+}
+return len(data), nil
+```
+
+- no Content-Length -> no body, done
+- `append` returns a new slice -> must store it: `request.Body = append(...)`
+- consume all bytes -> `return len(data)`
+- body shorter than Content-Length + EOF -> `incomplete request` error
+- longer body only caught if the extra bytes come in the same read that completes it
+- empty `Content-Length:` treated as no body (lenient; course rejects it with `!ok`)
+
+Tests (`TestBodyParse`): standard body, empty body (0 / no Content-Length), body shorter, no Content-Length but body exists, body longer, invalid Content-Length, `CONTENT-LENGTH` caps, every chunk size 1..len

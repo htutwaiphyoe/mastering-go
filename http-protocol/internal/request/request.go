@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"http-protocol/internal/headers"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ type requestState int
 type Request struct {
 	RequestLine RequestLine
 	Headers     headers.Headers
+	Body        []byte
 	state       requestState
 }
 
@@ -26,6 +28,7 @@ type RequestLine struct {
 const (
 	stateInitialized requestState = iota
 	stateParsingHeaders
+	stateParsingBody
 	stateDone
 )
 
@@ -42,7 +45,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 	// define read index
 	readToIndex := 0
 
-	request := &Request{state: stateInitialized, Headers: headers.NewHeaders()}
+	request := &Request{state: stateInitialized, Headers: headers.NewHeaders(), Body: make([]byte, 0)}
 
 	for request.state != stateDone {
 
@@ -112,6 +115,7 @@ func (request *Request) parse(data []byte) (int, error) {
 
 	// loop for multiple parses (Headers and Body)
 	for request.state != stateDone {
+
 		noOfByteParsed, err := request.parseOnce(data[totalBytesParsed:])
 
 		// if err, return err
@@ -172,12 +176,49 @@ func (request *Request) parseOnce(data []byte) (int, error) {
 
 		// if parsing done
 		if done {
-			// set state to done
-			request.state = stateDone
+			// set state to parsing body
+			request.state = stateParsingBody
 		}
 
 		// return no of byte parsed in header
 		return noOfByte, nil
+
+		// if parsing body
+	case stateParsingBody:
+
+		// get content length header value
+		contentLengthValue, _ := request.Headers.Get("Content-Length")
+
+		// if it is not set
+		if contentLengthValue == "" {
+			request.state = stateDone
+			return 0, nil
+		}
+
+		// convert to number
+		contentLength, convErr := strconv.Atoi(contentLengthValue)
+
+		// if converting err
+		if convErr != nil {
+			return 0, fmt.Errorf("Content-Length is not a number %q", contentLengthValue)
+		}
+
+		// append data to body
+		request.Body = append(request.Body, data...)
+
+		// if body length is longer than content
+		if len(request.Body) > contentLength {
+			return 0, fmt.Errorf("body is longer than Content-Length %q", request.Body)
+
+		}
+
+		// if body length is equal to content length
+		if len(request.Body) == contentLength {
+			request.state = stateDone
+		}
+
+		// return no of byte
+		return len(data), nil
 
 	// if done
 	case stateDone:

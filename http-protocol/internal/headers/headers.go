@@ -78,3 +78,10 @@ func (h Headers) Set(key, value string) {
 
 	h[key] = value
 }
+
+// get method for map
+func (h Headers) Get(key string) (value string, ok bool) {
+	value, ok = h[strings.ToLower(key)]
+
+	return value, ok
+}
