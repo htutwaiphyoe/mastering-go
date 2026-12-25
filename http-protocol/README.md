@@ -787,3 +787,39 @@ Course solution vs mine:
 - still mine only: bytes + EOF in one `Read` parsed, empty method / target rejected
 
 Tests (`TestHeadersParse` in `request`, from the course): standard headers, empty headers, malformed header, duplicate headers (`"localhost:42069, duplicate:8080"`), case insensitive headers, missing end of headers -> also checked every chunk size 1..79
+
+### Step 19 - Live headers (`cmd/tcplistener`)
+
+Print the parsed headers from a real request
+
+```go
+fmt.Println("Headers:")
+for key, value := range req.Headers {
+	fmt.Printf("- %s: %s\n", key, value)
+}
+```
+
+Run:
+
+```bash
+go run ./cmd/tcplistener | tee /tmp/headers.txt
+curl http://localhost:42069/use-neovim-btw
+```
+
+Output:
+
+```text
+Request line:
+- Method: GET
+- Target: /use-neovim-btw
+- Version: 1.1
+Headers:
+- host: localhost:42069
+- user-agent: curl/8.7.1
+- accept: */*
+```
+
+- keys are lowercase -> `Set` lowercases them
+- Go **shuffles map order** on purpose -> `range` over a map can print headers in a different order each run
+- stable order (optional): `for _, key := range slices.Sorted(maps.Keys(req.Headers))` (Go 1.23+)
+- connection still not closed -> curl hangs, `Ctrl+C` it
