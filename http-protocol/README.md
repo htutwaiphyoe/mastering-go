@@ -709,3 +709,81 @@ Course solution vs mine:
 - took from the course: the `Set` method
 
 Tests added: existing matching header, 3 values over 3 `Parse` calls (loop until `done`), same header different case combined, unrelated header not combined, existing empty value combined
+
+### Step 18 - Add headers to the request parser
+
+Hook `headers.Parse` into the request state machine
+
+```go
+type Request struct {
+	RequestLine RequestLine
+	Headers     headers.Headers
+	state       requestState
+}
+
+const (
+	stateInitialized requestState = iota // parse request line
+	stateParsingHeaders                  // parse headers, one line at a time
+	stateDone
+)
+```
+
+- `Headers: headers.NewHeaders()` when creating the request -> a `nil` map panics on the first `Set`
+- request line done -> `stateParsingHeaders` (not `stateDone` anymore)
+- headers `done` (empty `\r\n` line) -> `stateDone`
+
+`parse` + `parseOnce`:
+
+- request line -> always parsed in **one** go
+- headers -> **many** lines, one chunk can hold several -> `Headers.Parse` only does one line per call
+- -> `parse` loops, `parseOnce` does one step (the old `switch`)
+
+```go
+func (r *Request) parse(data []byte) (int, error) {
+	totalBytesParsed := 0
+	for r.state != stateDone {
+		n, err := r.parseOnce(data[totalBytesParsed:])
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			break // no complete line left -> need more data
+		}
+		totalBytesParsed += n
+	}
+	return totalBytesParsed, nil
+}
+```
+
+```go
+case stateParsingHeaders:
+	n, done, err := r.Headers.Parse(data)
+	if err != nil {
+		return 0, err
+	}
+	if done {
+		r.state = stateDone
+	}
+	return n, nil // n = 2 for the empty line -> read loop drops it too
+```
+
+- `n == 0` -> **stop**, not an error -> without the `break` the loop spins forever on a half line
+- `data[totalBytesParsed:]` -> each step starts after what's already parsed
+- read loop in `RequestFromReader` unchanged
+- missing end of headers -> EOF while `stateParsingHeaders` -> existing `incomplete request` check catches it
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| `r.Headers undefined` | test used the field before adding it | add `Headers headers.Headers` |
+| `invalid header format "GET / HTTP/1.1"` | `totalBytesParsed` never increased -> every step re-read the request line | `totalBytesParsed += n` |
+| (would panic) `assignment to entry in nil map` | `Headers` never created | `headers.NewHeaders()` in `RequestFromReader` |
+
+Course solution vs mine:
+
+- same logic; loop order `total += n` then `if n == 0` vs mine `if n == 0` then `total += n` -> same result (adding 0)
+- course EOF error includes the state -> `incomplete request, in state: 1` -> tells where it stopped
+- still mine only: bytes + EOF in one `Read` parsed, empty method / target rejected
+
+Tests (`TestHeadersParse` in `request`, from the course): standard headers, empty headers, malformed header, duplicate headers (`"localhost:42069, duplicate:8080"`), case insensitive headers, missing end of headers -> also checked every chunk size 1..79

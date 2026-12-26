@@ -3,6 +3,7 @@ package request
 import (
 	"errors"
 	"fmt"
+	"http-protocol/internal/headers"
 	"io"
 	"strings"
 )
@@ -11,6 +12,7 @@ type requestState int
 
 type Request struct {
 	RequestLine RequestLine
+	Headers     headers.Headers
 	state       requestState
 }
 
@@ -23,6 +25,7 @@ type RequestLine struct {
 // enum for request state
 const (
 	stateInitialized requestState = iota
+	stateParsingHeaders
 	stateDone
 )
 
@@ -39,7 +42,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 	// define read index
 	readToIndex := 0
 
-	request := &Request{state: stateInitialized}
+	request := &Request{state: stateInitialized, Headers: headers.NewHeaders()}
 
 	for request.state != stateDone {
 
@@ -89,7 +92,7 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 			if request.state != stateDone {
 
 				// return incomplete request error
-				return nil, errors.New("incomplete request")
+				return nil, fmt.Errorf("incomplete request, in state: %d", request.state)
 			}
 
 			break
@@ -102,8 +105,33 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 
 }
 
-// add parse method in request struct which accepts request as bytes
+// add parse method in request struct
 func (request *Request) parse(data []byte) (int, error) {
+	// define total bytes parsed
+	totalBytesParsed := 0
+
+	// loop for multiple parses (Headers and Body)
+	for request.state != stateDone {
+		noOfByteParsed, err := request.parseOnce(data[totalBytesParsed:])
+
+		// if err, return err
+		if err != nil {
+			return 0, err
+		}
+
+		// need more data
+		if noOfByteParsed == 0 {
+			break
+		}
+
+		totalBytesParsed += noOfByteParsed
+	}
+
+	return totalBytesParsed, nil
+}
+
+// add parse method in request struct
+func (request *Request) parseOnce(data []byte) (int, error) {
 	// check the state
 	switch request.state {
 
@@ -117,7 +145,7 @@ func (request *Request) parse(data []byte) (int, error) {
 			return 0, err
 		}
 
-		// if no data, return err
+		// if no data, need more data
 		if noOfByte == 0 {
 			return 0, nil
 		}
@@ -125,10 +153,30 @@ func (request *Request) parse(data []byte) (int, error) {
 		// set request line in request struct
 		request.RequestLine = *parsedRequestLine
 
-		// set request state to done
-		request.state = stateDone
+		// set request state to header
+		request.state = stateParsingHeaders
 
 		// return no of byte
+		return noOfByte, nil
+
+		// if parsing headers state
+	case stateParsingHeaders:
+		// parse headers
+		noOfByte, done, err := request.Headers.Parse(data)
+
+		// if err
+		if err != nil {
+			// return err
+			return 0, err
+		}
+
+		// if parsing done
+		if done {
+			// set state to done
+			request.state = stateDone
+		}
+
+		// return no of byte parsed in header
 		return noOfByte, nil
 
 	// if done
