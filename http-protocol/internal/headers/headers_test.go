@@ -165,4 +165,54 @@ func TestHeadersParse(t *testing.T) {
 	n, done, err = headers.Parse(data)
 	require.Error(t, err)
 	assert.Equal(t, 0, n)
+
+	// Test: Valid header with existing matching header
+	headers = NewHeaders()
+	headers["set-person"] = "lane-loves-go"
+	data = []byte("Set-Person: prime-loves-zig\r\n\r\n")
+	n, done, err = headers.Parse(data)
+	require.NoError(t, err)
+	assert.Equal(t, "lane-loves-go, prime-loves-zig", headers["set-person"])
+	assert.Equal(t, 29, n)
+	assert.False(t, done)
+
+	// Test: Valid 3 values over 3 Parse calls
+	headers = NewHeaders()
+	data = []byte("Set-Person: lane-loves-go\r\nSet-Person: prime-loves-zig\r\nSet-Person: tj-loves-ocaml\r\n\r\n")
+	total := 0
+	for {
+		n, done, err = headers.Parse(data[total:])
+		require.NoError(t, err)
+		total += n
+		if done {
+			break
+		}
+	}
+	assert.Equal(t, "lane-loves-go, prime-loves-zig, tj-loves-ocaml", headers["set-person"])
+	assert.Equal(t, len(data), total)
+
+	// Test: Same header in different case is combined
+	headers = NewHeaders()
+	headers["set-person"] = "a"
+	data = []byte("SET-PERSON: b\r\n\r\n")
+	_, _, err = headers.Parse(data)
+	require.NoError(t, err)
+	assert.Equal(t, "a, b", headers["set-person"])
+
+	// Test: Unrelated header is not combined
+	headers = NewHeaders()
+	headers["set-person"] = "lane-loves-go"
+	data = []byte("Host: localhost:42069\r\n\r\n")
+	_, _, err = headers.Parse(data)
+	require.NoError(t, err)
+	assert.Equal(t, "lane-loves-go", headers["set-person"])
+	assert.Equal(t, "localhost:42069", headers["host"])
+
+	// Test: Existing empty value is still combined
+	headers = NewHeaders()
+	headers["x-empty"] = ""
+	data = []byte("X-Empty: later\r\n\r\n")
+	_, _, err = headers.Parse(data)
+	require.NoError(t, err)
+	assert.Equal(t, ", later", headers["x-empty"])
 }

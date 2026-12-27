@@ -653,3 +653,59 @@ Bugs I hit:
 | 6 tests fail after lowercasing | tests looked up `headers["Host"]` | `headers["host"]` (keys set directly by the test stay as they are) |
 
 Tests added: mixed-case key stored lowercase (`HoSt`), same header in 2 cases -> 1 key, invalid char `H©st`, all valid specials in one key, tab before colon, space inside key, delimiter `Host()`
+
+### Step 17 - Multiple values
+
+Same header more than once is **valid** (RFC 9110 5.2):
+
+```text
+Set-Person: lane-loves-go
+Set-Person: prime-loves-zig
+Set-Person: tj-loves-ocaml
+```
+
+-> combine into one value, separated by `", "`:
+
+```text
+set-person = "lane-loves-go, prime-loves-zig, tj-loves-ocaml"
+```
+
+`Set` method -> one place for the "lowercase + combine" rule (reused later when building responses):
+
+```go
+func (h Headers) Set(key, value string) {
+	key = strings.ToLower(key)
+	value = strings.TrimSpace(value)
+
+	if existing, ok := h[key]; ok {
+		value = strings.Join([]string{existing, value}, ", ")
+	}
+
+	h[key] = value
+}
+```
+
+- `Parse` validates the name, then calls `h.Set(fieldName, fieldValue)`
+- `existing, ok := h[key]` -> `ok` = key exists, **even if its value is `""`**
+
+| Existing | New line | `h[key] != ""` | `existing, ok := h[key]` |
+|----------|----------|----------------|--------------------------|
+| none | `X: a` | `a` | `a` |
+| `x = "a"` | `X: b` | `a, b` | `a, b` |
+| `x = ""` | `X: later` | `later` (empty one lost) | `, later` (both kept) |
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| `lane-loves-goprime-loves-zig` | joined with nothing | add `", "` |
+| existing empty value overwritten | `h[key] != ""` can't tell "missing" from "empty" | `existing, ok := h[key]` |
+| 10 tests fail: `" localhost:42069"` | `TrimSpace` only inside `if ok` -> first value never trimmed | trim **before** the `if` |
+
+Course solution vs mine:
+
+- course `validTokens("")` -> loop runs 0 times -> **empty name accepted** (`": x"` -> key `""`) -> my regex `+` rejects it
+- course rejects spaces with `ContainsAny`, then `TrimSpace(key)` -> dead code
+- took from the course: the `Set` method
+
+Tests added: existing matching header, 3 values over 3 `Parse` calls (loop until `done`), same header different case combined, unrelated header not combined, existing empty value combined

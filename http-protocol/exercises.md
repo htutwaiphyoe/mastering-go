@@ -729,7 +729,8 @@ Remove the data that was parsed successfully from the buffer (this keeps our buf
 
 Decrement the readToIndex by the number of bytes that were parsed so that it matches the new length of the buffer.
 
-Connect the Parsing
+## Connect the Parsing
+
 We've got all the tests passing, now it's time to actually use our parser in our tcplistener! By the end of this lesson, you'll have a tcplistener that can parse the request line from a curl request!
 
 Assignment
@@ -756,8 +757,8 @@ Kill both programs. Your requestline.txt file should contain the output of your 
 
 Run and submit the CLI tests.
 
+## Headers
 
-Headers
 We've got the request line, now it's time to parse the request headers.
 
 Now, when we say "headers" it's important to note that the RFC doesn't call them that.... The RFC uses the term field-line, but it's basically the same thing. From 5. Field Syntax
@@ -844,7 +845,8 @@ Add more tests to account for all the edge cases described above. Here are the n
 
 Run and submit the CLI tests.
 
-Constraints
+## Constraints
+
 We've got our header parsing mostly working, but we're actually not being as strict as we should be to match the RFC. Let's fix that.
 
 Case Insensitivity
@@ -892,7 +894,8 @@ Return an error if the key contains an invalid character.
 
 Run and submit the CLI tests.
 
-Multiple Values
+## Multiple Values
+
 We have one more bug in our implementation. To new web developers, this can come as a shock, but it's actually perfectly valid (see RFC 9110 5.2) to have multiple values for a single header key. For example:
 
 Set-Person: lane-loves-go

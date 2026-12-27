@@ -55,16 +55,26 @@ func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 		return 0, false, fmt.Errorf("invalid header format %q", fieldLine)
 	}
 
-	key := strings.ToLower(fieldName)
-
-	// trim field value to valid
-	value := strings.TrimSpace(fieldValue)
-
-	// set in the header map
-	h[key] = value
+	// set key value pair
+	h.Set(fieldName, fieldValue)
 
 	// no of read byte
 	noOfBytes := idx + len(endOfLine)
 
 	return noOfBytes, false, nil
+}
+
+func (h Headers) Set(key, value string) {
+	// transform key to lower case
+	key = strings.ToLower(key)
+
+	// remove space in value
+	value = strings.TrimSpace(value)
+
+	// check if there is a existing key value pair
+	if existing, ok := h[key]; ok {
+		value = strings.Join([]string{existing, value}, ", ")
+	}
+
+	h[key] = value
 }
