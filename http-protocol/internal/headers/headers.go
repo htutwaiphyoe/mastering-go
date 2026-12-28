@@ -3,6 +3,7 @@ package headers
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -14,6 +15,10 @@ func NewHeaders() Headers {
 }
 
 const endOfLine = "\r\n"
+
+const fieldNamePattern = `^[A-Za-z0-9!#$%&'*+\-.^_` + "`" + `|~]+$`
+
+var fieldNameRegex = regexp.MustCompile(fieldNamePattern)
 
 // parse method to Headers map
 func (h Headers) Parse(data []byte) (n int, done bool, err error) {
@@ -44,17 +49,19 @@ func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 		return 0, false, fmt.Errorf("invalid header format %q", fieldLine)
 	}
 
-	// if empty or contains space
-	if fieldName == "" || strings.HasPrefix(fieldName, " ") || strings.HasSuffix(fieldName, " ") {
+	// if empty or contains space or invalid character
+	if !fieldNameRegex.MatchString(fieldName) {
 		// return invalid header err
 		return 0, false, fmt.Errorf("invalid header format %q", fieldLine)
 	}
 
+	key := strings.ToLower(fieldName)
+
 	// trim field value to valid
-	fieldValue = strings.TrimSpace(fieldValue)
+	value := strings.TrimSpace(fieldValue)
 
 	// set in the header map
-	h[fieldName] = fieldValue
+	h[key] = value
 
 	// no of read byte
 	noOfBytes := idx + len(endOfLine)

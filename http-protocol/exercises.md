@@ -843,3 +843,69 @@ Add more tests to account for all the edge cases described above. Here are the n
 "Invalid spacing header"
 
 Run and submit the CLI tests.
+
+Constraints
+We've got our header parsing mostly working, but we're actually not being as strict as we should be to match the RFC. Let's fix that.
+
+Case Insensitivity
+Ever wonder why there's usually a .Get method on a header object to get header values? It's because these darned keys (not necessarily values) are case insensitive! If you use the hash map directly, you'll have to account for Content-Length and content-length being the same on your own.
+
+Valid Characters
+Interestingly, definitions can be spread across multiple RFCs.field-name has an implicit definition of a token as defined by RFC 9110.
+
+5.1. Field Names
+A field name labels the corresponding field value as having the semantics defined by that name. For example, the Date header field is defined in Section 6.6.1 as containing the origination timestamp for the message in which it appears.
+
+  field-name     = token
+
+And then in 5.6.2:
+
+  token          = 1*tchar
+
+  tchar          = "!" / "#" / "$" / "%" / "&" / "'" / "*"
+                 / "+" / "-" / "." / "^" / "_" / "`" / "|" / "~"
+                 / DIGIT / ALPHA
+                 ; any VCHAR, except delimiters
+
+In other words, a field-name must contain only:
+
+Uppercase letters: A-Z
+
+Lowercase letters: a-z
+
+Digits: 0-9
+
+Special characters: !, #, $, %, &, ', *, +, -, ., ^, _, `, |, ~
+
+and at least a length of 1.
+
+Assignment
+Update your tests to include some capital letters in the header keys, and be sure to account for the resulting map keys to be lowercase.
+
+Add a test with an invalid character in header key (like H©st: localhost:42069\r\n\r\n).
+
+Update your Parse method to:
+
+Always lowercase the key before adding it to the map
+
+Return an error if the key contains an invalid character.
+
+Run and submit the CLI tests.
+
+Multiple Values
+We have one more bug in our implementation. To new web developers, this can come as a shock, but it's actually perfectly valid (see RFC 9110 5.2) to have multiple values for a single header key. For example:
+
+Set-Person: lane-loves-go
+Set-Person: prime-loves-zig
+Set-Person: tj-loves-ocaml
+
+Is perfectly valid. The way we should handle this case is to combine the values into a single string, separated by a comma:
+
+Set-Person: lane-loves-go, prime-loves-zig, tj-loves-ocaml
+
+Assignment
+Add a test with a starting header that matches the header in the data to be parsed.
+
+Update your Parse method to check if a header key already exists in the map before inserting one. If it does, append the new value to the existing value, separated by a comma.
+
+Run and submit the CLI tests.

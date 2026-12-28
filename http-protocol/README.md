@@ -508,3 +508,148 @@ Chunk tests (`TestRequestChunkParse`):
 - `chunkReader` -> fake reader that returns `numBytesPerRead` bytes per `Read` -> simulates network chunks
 - test sizes from 1 to the whole request
 - `strings.NewReader` tests still pass -> one big chunk
+
+### Step 13 - Refactor (ideas from the course solution)
+
+Compared my code with the course solution -> mine was **more correct**, theirs **better organised**
+
+Taken from the course:
+
+- typed enum -> `type requestState int` + `stateInitialized requestState = iota` -> can't mix up with any `int`
+- `errors.Is(err, io.EOF)` instead of `err == io.EOF` -> also matches a **wrapped** EOF
+- `fmt.Errorf("invalid method: %q", method)` -> error shows the bad value (`%q` adds quotes, keeps `""` visible)
+- `idx + len(endOfLine)` instead of `idx + 2` -> the number explains itself
+
+Kept from mine (course solution gets these wrong):
+
+| Case | Course | Mine |
+|------|--------|------|
+| last bytes + EOF in one `Read` | handles EOF before using the bytes -> lost | uses bytes first |
+| empty method `" / HTTP/1.1"` | accepted | error |
+| empty target `"GET  HTTP/1.1"` | accepted | error |
+
+Not done (optional): `bytes.Index` on `[]byte` (no string copy per call), split into `parseRequestLine` + `requestLineFromString`
+
+### Step 14 - Connect the parsing (`cmd/tcplistener`)
+
+Use the parser in the real server instead of printing raw lines
+
+- delete `getLinesChannel` + its print loop (+ unused `io`, `strings` imports)
+- import `"http-protocol/internal/request"` -> module name from `go.mod` + folder
+- `req, err := request.RequestFromReader(connection)` -> `net.Conn` is an `io.Reader`
+- print:
+
+```text
+Request line:
+- Method: GET
+- Target: /prime/agen
+- Version: 1.1
+```
+
+- `connection.RemoteAddr()` -> who connected (`[::1]:54521` = localhost IPv6 + client port)
+- name the variable `req`, not `request` -> `request` would hide the package
+
+Run:
+
+```bash
+go run ./cmd/tcplistener | tee /tmp/requestline.txt
+curl http://localhost:42069/prime/agen
+```
+
+Notes:
+
+- `RequestFromReader` returns as soon as the request line is parsed -> doesn't wait for EOF
+- connection is never closed (kept on purpose for now):
+  - curl waits for a response forever -> a 2nd curl in the **same terminal** never runs
+  - open connections pile up (file descriptors)
+  - old `getLinesChannel` closed it with `defer file.Close()` -> deleting it removed the close
+  - fix later: `connection.Close()` after printing (not `defer` -> inside a `for` loop it waits for `main` to return)
+- `log.Fatalf` on a parse error -> one bad request stops the whole server (same as the course solution)
+
+## Chapter 5 - Headers
+
+### Step 15 - Parse headers (`internal/headers`)
+
+RFC calls them **field lines**:
+
+```text
+field-line = field-name ":" OWS field-value OWS
+```
+
+- `OWS` = optional whitespace -> any amount around the **value**
+- **no** whitespace before the name, **no** whitespace between name and `:`
+
+```text
+'Host: localhost:42069'            valid
+'Host:      localhost:42069    '   valid
+'Host : localhost:42069'           invalid
+'      Host: localhost:42069'      invalid
+```
+
+Separate package -> used for parsing requests **and** building responses later
+
+```go
+type Headers map[string]string
+
+func NewHeaders() Headers { return make(Headers) }
+
+func (h Headers) Parse(data []byte) (n int, done bool, err error)
+```
+
+- `make(Headers)` -> a `nil` map panics on write
+- map receiver without `*` -> a map is already a reference, writes stick (unlike `*Request`)
+
+`Parse` -> **one** header per call, called again and again:
+
+- no `\r\n` -> `0, false, nil` (need more data)
+- `\r\n` at index 0 -> `2, true, nil` (empty line = end of headers)
+- `strings.Cut(line, ":")` -> split at the **first** colon only -> `Host: localhost:42069` keeps its port
+- no colon / bad name -> `0, false, err`
+- value -> `strings.TrimSpace`
+- `h[key] = value`, return `idx + len(endOfLine), false, nil`
+- `done = true` **only** when the data starts with `\r\n`
+
+`n = 23` for `"Host: localhost:42069\r\n\r\n"` -> 21 chars + `\r\n`, the 2nd `\r\n` is for the next call
+
+Tests: valid single header, extra whitespace, 2 headers with existing ones (2 calls, `data[n:]`), done, invalid spacing, need more data, space before colon, missing colon, empty name, empty value, value with inner colons
+
+### Step 16 - Constraints (case + valid characters)
+
+Field names are **case-insensitive** -> `Content-Length` = `content-length` -> store lowercase
+
+- `key := strings.ToLower(fieldName)` -> why header objects usually have a `.Get` method
+
+Valid characters (RFC 9110 5.6.2):
+
+```text
+field-name = token
+token      = 1*tchar
+tchar      = "!" / "#" / "$" / "%" / "&" / "'" / "*" / "+" / "-" / "." /
+             "^" / "_" / "`" / "|" / "~" / DIGIT / ALPHA
+```
+
+- `A-Z a-z 0-9` + `` ! # $ % & ' * + - . ^ _ ` | ~ ``, at least 1 char
+
+Regex, compiled **once** at package level:
+
+```go
+const fieldNamePattern = `^[A-Za-z0-9!#$%&'*+\-.^_` + "`" + `|~]+$`
+
+var fieldNameRegex = regexp.MustCompile(fieldNamePattern)
+
+if !fieldNameRegex.MatchString(fieldName) { ... error ... }
+```
+
+- raw string can't contain a backtick -> `` + "`" + ``
+- `+` = at least 1 char -> covers empty name
+- space / tab not allowed -> replaces the old `HasPrefix` / `HasSuffix` space checks, also rejects tabs and `Ho st`
+- `MustCompile` inside `Parse` -> rebuilt on every header line -> move to a package `var`
+
+Bugs I hit:
+
+| Bug | Why | Fix |
+|-----|-----|-----|
+| every valid header -> error | `MatchString` without `!` -> rejected **matching** names | `!fieldNameRegex.MatchString(...)` |
+| 6 tests fail after lowercasing | tests looked up `headers["Host"]` | `headers["host"]` (keys set directly by the test stay as they are) |
+
+Tests added: mixed-case key stored lowercase (`HoSt`), same header in 2 cases -> 1 key, invalid char `H©st`, all valid specials in one key, tab before colon, space inside key, delimiter `Host()`
