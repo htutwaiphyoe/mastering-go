@@ -4,7 +4,7 @@
 
 ## Certificate
 
-Completed on December 29, 2026 🎉
+Completed on December 29, 2026 🎉 ([verify on Boot.dev](https://www.boot.dev/certificates/f429059e-0bfe-48b1-9b00-87f1e97691f7))
 
 ![Boot.dev certificate of completion - Learn the HTTP Protocol in Go](certificate.png)
 
